@@ -41,5 +41,15 @@ def sim_lines(sim: Sim, household: str | None = None) -> list[str]:
         lines.append("  Relationships (friendship / romance, -100..100):")
         for r in sorted(sim.relationships, key=lambda r: -abs(r.friendship) - abs(r.romance)):
             bits = f" [{', '.join(r.bits)}]" if r.bits else ""
-            lines.append(f"    {r.sim_name}: {r.friendship:+.0f} / {r.romance:+.0f}{bits}")
+            extra = [
+                f"{label}: {value}"
+                for label, value in (
+                    ("attraction", r.attraction),
+                    ("satisfaction", r.satisfaction),
+                    ("sentiments", ", ".join(r.sentiments)),
+                )
+                if value
+            ]
+            more = f" · {' · '.join(extra)}" if extra else ""
+            lines.append(f"    {r.sim_name}: {r.friendship:+.0f} / {r.romance:+.0f}{bits}{more}")
     return lines

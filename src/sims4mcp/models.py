@@ -50,6 +50,9 @@ class Relationship:
     friendship: float = 0.0
     romance: float = 0.0
     bits: list[str] = field(default_factory=list)
+    attraction: str | None = None  # this Sim's attraction to the other, when not neutral
+    satisfaction: str | None = None  # this Sim's relationship satisfaction, when not neutral
+    sentiments: list[str] = field(default_factory=list)
 
 
 @dataclass

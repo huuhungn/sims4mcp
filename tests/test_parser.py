@@ -119,8 +119,10 @@ class TestSaveFileParser:
         assert (sim.id, sim.first_name, sim.last_name) == (1001, "Jane", "Doe")
         assert sim.age == SimAge.ADULT
         assert sim.gender == SimGender.FEMALE
-        assert sim.traits == ["0x00000000000216AE", "0x0000000000002386"]
-        assert sim.career is not None and sim.career.level == 3
+        assert sim.traits[:2] == ["0x00000000000216AE", "0x0000000000002386"]
+        assert len(sim.traits) == 4  # without names, preferences are not told apart from traits
+        # Without names the school career cannot be told apart, so the first career is shown.
+        assert sim.career is not None and sim.career.level == 1
         assert sim.household_id == 1
 
     def test_zlib_save(self, tmp_path: Path) -> None:
@@ -170,6 +172,11 @@ class TestFindSaves:
         older.write_bytes(b"x")
         os.utime(older, (1_000_000, 1_000_000))
         assert find_saves(tmp_path)[-1] == newest
+
+    def test_find_saves_uses_env_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        (tmp_path / "Slot_00000001.save").write_bytes(b"x")
+        monkeypatch.setenv("SIMS4MCP_SAVE_DIR", str(tmp_path))
+        assert [p.name for p in find_saves()] == ["Slot_00000001.save"]
 
     def test_find_saves_defaults_to_documents(self) -> None:
         assert isinstance(find_saves(), list)

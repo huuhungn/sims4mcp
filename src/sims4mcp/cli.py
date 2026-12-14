@@ -5,8 +5,10 @@ from typing import Optional
 
 import click
 
-from sims4mcp.parser import load_save, find_saves
+from sims4mcp.gamedata import build_names, default_names_path
 from sims4mcp.models import SaveFile
+from sims4mcp.parser import find_saves, load_save
+from sims4mcp.report import sim_lines
 
 
 def _resolve_save(path: Optional[str], save_dir: Optional[str]) -> SaveFile:
@@ -54,6 +56,7 @@ def info(path: Optional[str], save_dir: Optional[str]) -> None:
 @cli.command()
 @click.argument("path", type=click.Path(exists=True, dir_okay=False), required=False)
 @click.option("--sim-id", type=int, help="Display only the Sim with this ID.")
+@click.option("--name", "sim_name", help="Display only Sims whose full name contains NAME.")
 @click.option(
     "-d",
     "--dir",
@@ -61,7 +64,9 @@ def info(path: Optional[str], save_dir: Optional[str]) -> None:
     type=click.Path(exists=True, file_okay=False),
     help="Search for save files in DIR.",
 )
-def sims(path: Optional[str], sim_id: Optional[int], save_dir: Optional[str]) -> None:
+def sims(
+    path: Optional[str], sim_id: Optional[int], sim_name: Optional[str], save_dir: Optional[str]
+) -> None:
     """List all Sims in a save, or a single Sim with --sim-id."""
     sf = _resolve_save(path, save_dir)
 
@@ -70,25 +75,11 @@ def sims(path: Optional[str], sim_id: Optional[int], save_dir: Optional[str]) ->
         for sim in hh.sims:
             if sim_id is not None and sim.id != sim_id:
                 continue
+            if sim_name and sim_name.lower() not in f"{sim.first_name} {sim.last_name}".lower():
+                continue
             found = True
-            click.echo(f"[{sim.id}] {click.style(f'{sim.first_name} {sim.last_name}', bold=True)}")
-            if sim.age:
-                click.echo(f"  Age:     {sim.age.value}")
-            if sim.gender:
-                click.echo(f"  Gender:  {sim.gender.value}")
-            if sim.traits:
-                click.echo(f"  Traits:  {', '.join(sim.traits)}")
-            if sim.career:
-                click.echo(f"  Career:  {sim.career.name} (Lv.{sim.career.level})")
-            if sim.skills:
-                click.echo(f"  Skills:  {', '.join(f'{s.name}={s.level}' for s in sim.skills)}")
-            if sim.moodlets:
-                click.echo(f"  Moodlets: {', '.join(m.name for m in sim.moodlets)}")
-            if sim.money:
-                click.echo(f"  Money:   \u00a7{sim.money:,.0f}")
-            if sim.is_death:
-                click.echo(f"  Status:  Deceased ({sim.death_type or 'unknown cause'})")
-            click.echo(f"  Household: {hh.name}")
+            for line in sim_lines(sim, hh.name):
+                click.echo(line)
             click.echo("")
 
     if not found:
@@ -114,6 +105,21 @@ def households(path: Optional[str], save_dir: Optional[str]) -> None:
         funds = f" \u00a7{hh.funds.simoleons:,.0f}" if hh.funds else ""
         click.echo(f"  {click.style(hh.name, bold=True)}{funds}")
         click.echo(f"    Sims: {sims_list}")
+
+
+@cli.command("build-names")
+@click.argument("game_dir", type=click.Path(exists=True, file_okay=False))
+@click.argument("translations", nargs=-1, type=click.Path(exists=True, dir_okay=False))
+@click.option("-o", "--out", type=click.Path(dir_okay=False), help="Index file to write.")
+def build_names_cmd(game_dir: str, translations: tuple[str, ...], out: str | None) -> None:
+    """Build the name index from GAME_DIR plus translated string packages (e.g. the hub's)."""
+    target = build_names(
+        Path(game_dir),
+        [Path(t) for t in translations],
+        Path(out) if out else default_names_path(),
+        progress=click.echo,
+    )
+    click.echo(f"Wrote {target}")
 
 
 if __name__ == "__main__":

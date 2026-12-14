@@ -21,16 +21,41 @@ Or target a specific file:
 sims4mcp info ~/Documents/Electronic\ Arts/The\ Sims\ 4/saves/slot_00000002.save
 sims4mcp sims ~/Documents/Electronic\ Arts/The\ Sims\ 4/saves/slot_00000002.save
 sims4mcp sims --sim-id 123456 path/to/save.save
+sims4mcp sims --name "Bella Goth" path/to/save.save
 sims4mcp households path/to/save.save
 ```
+
+`SIMS4MCP_SAVE_DIR` overrides the default save folder (for example a network share).
+
+## Names
+
+Saves store tuning ids. Build a name index once from the game folder (read only), optionally
+with translated string packages, such as the Vietnamese package of the Sims 4 Translation Hub:
+
+```sh
+sims4mcp build-names "C:/Program Files/EA Games/The Sims 4" path/to/translation.package
+```
+
+It reads each pack's SimData tuning (traits, likes, careers and level titles, skills and their
+level costs, buffs, moods, relationship bits) and string tables, and writes
+`%LOCALAPPDATA%/sims4mcp/names.json` (`~/.cache/sims4mcp/names.json` elsewhere,
+`SIMS4MCP_NAMES` to override). The index holds names and string keys only, no game files.
+When it exists, `sims` and the MCP server show names in the translated language, then English,
+then the tuning name, and hide what the game hides (non-personality traits, hidden buffs,
+invisible relationship bits).
 
 ## MCP server
 
 ```sh
-mcp run src/sims4mcp/mcp_server.py
+python -m sims4mcp.mcp_server   # stdio; needs mcp>=2.3
 ```
 
-Exposes tools: `list_households`, `list_sims`, `get_sim`, `load_save`.
+Exposes tools: `list_households`, `list_sims`, `get_sim`, `load_save`. Example client config:
+
+```json
+{"mcpServers": {"sims4mcp": {"command": "path/to/.venv/Scripts/python.exe",
+  "args": ["-m", "sims4mcp.mcp_server"], "env": {"SIMS4MCP_SAVE_DIR": "path/to/saves"}}}}
+```
 
 ## Tests
 
@@ -49,10 +74,11 @@ them with `scripts/gen_protos.py`.
 
 ## Caveats
 
-- **Ids, not names** — traits and careers are tuning instance ids (hex). Names need the
-  game's tuning and string tables.
-- **Not parsed yet** — skills (stored as points, levels need the skill curves), moodlets and
-  relationships are in the message but not mapped to the models.
+- **Relationships** come from the save slot's relationship service (friendship and romance
+  tracks, -100..100) plus visible relationship bits.
+- **Moodlets** are the buffs re-applied from saved commodities; buffs that come back from traits
+  or the environment after loading are not in the save.
+- **Locked saves** — the save the game has open cannot be read over a network share; copy it first.
 - **Read-only** — no write support. You can inspect but not modify saves.
 - **Format shifts** — a game patch can add protobuf fields; unknown fields are skipped.
 

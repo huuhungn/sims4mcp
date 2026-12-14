@@ -28,6 +28,22 @@ class TestRefPack:
         stream = bytes([0x10, 0xFB, 0, 0, 10, 0b00011001, 0x00]) + b"a" + bytes([0xFC])
         assert refpack_decompress(stream) == b"a" * 10
 
+    def test_block_b_and_c(self) -> None:
+        literal = bytes([0xE0]) + b"wxyz"  # Block D: 4 literals
+        # Block B (0b10): b0 -> copy 4; b1 top bits -> 1 literal "d"; b2 -> dist 4
+        block_b = bytes([0x80, 0x40, 0x03]) + b"d"
+        # Block C (0b110): no literals; b1,b2 -> dist 8; b3 -> copy 5
+        block_c = bytes([0xC0, 0x00, 0x07, 0x00])
+        body = literal + block_b + block_c + bytes([0xFC])
+        expected = b"wxyz" + b"d" + b"xyzd" + b"xyzdx"
+        stream = bytes([0x10, 0xFB]) + len(expected).to_bytes(3, "big") + body
+        assert refpack_decompress(stream) == expected
+
+    def test_truncated_raises_value_error(self) -> None:
+        stream = refpack_literal(b"abcdefgh")[:-4]
+        with pytest.raises(ValueError):
+            refpack_decompress(stream)
+
     def test_size_mismatch_raises(self) -> None:
         stream = bytearray(refpack_literal(b"abcd"))
         stream[4] = 9
@@ -56,6 +72,23 @@ class TestDBPFReader:
         p = tmp_path / "empty.save"
         p.write_bytes(make_dbpf_v2([]))
         assert DBPFReader(p)._entries == []
+
+    def test_resource_outside_file_raises(self, tmp_path: Path) -> None:
+        raw = bytearray(make_dbpf_v2([(0xD, b"payload")]))
+        index_off = struct.unpack_from("<Q", raw, 64)[0]
+        struct.pack_into("<I", raw, index_off + 8 + 12, 10_000)  # entry offset field
+        p = tmp_path / "bad_offset.save"
+        p.write_bytes(bytes(raw))
+        with pytest.raises(ValueError, match="outside the file"):
+            DBPFReader(p).get_resource(0xD)
+
+    def test_truncated_index_raises_value_error(self, tmp_path: Path) -> None:
+        raw = bytearray(make_dbpf_v2([(0xD, b"payload")]))
+        struct.pack_into("<I", raw, 36, 50)  # claim 50 entries
+        p = tmp_path / "bad_count.save"
+        p.write_bytes(bytes(raw))
+        with pytest.raises(ValueError, match="Truncated DBPF index"):
+            DBPFReader(p)
 
     @pytest.mark.parametrize("compression", [0, COMPRESS_ZLIB, COMPRESS_INTERNAL])
     def test_resource_roundtrip(self, tmp_path: Path, compression: int) -> None:

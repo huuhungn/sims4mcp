@@ -85,6 +85,16 @@ def refpack_decompress(data: bytes) -> bytes:
         pos += size_len
     out = bytearray()
     n = len(data)
+    try:
+        _refpack_loop(data, pos, n, size, out)
+    except IndexError:
+        raise ValueError("Truncated RefPack stream") from None
+    if len(out) != size:
+        raise ValueError(f"RefPack size mismatch: header {size}, got {len(out)}")
+    return bytes(out)
+
+
+def _refpack_loop(data: bytes, pos: int, n: int, size: int, out: bytearray) -> None:
     while pos < n:
         b0 = data[pos]
         if b0 < 0x80:
@@ -114,6 +124,8 @@ def refpack_decompress(data: bytes) -> bytes:
             pos += 1
             out += data[pos : pos + (b0 & 0x03)]
             break
+        if pos + plain > n:
+            raise IndexError
         out += data[pos : pos + plain]
         pos += plain
         if copy:
@@ -125,9 +137,8 @@ def refpack_decompress(data: bytes) -> bytes:
             else:  # overlapping copy repeats the last `dist` bytes
                 for i in range(copy):
                     out.append(out[start + i])
-    if len(out) != size:
-        raise ValueError(f"RefPack size mismatch: header {size}, got {len(out)}")
-    return bytes(out)
+        if len(out) > size:  # stop early instead of inflating past the declared size
+            return
 
 
 class DBPFReader:
@@ -155,7 +166,10 @@ class DBPFReader:
             return
         if index_offset + index_size > len(data):
             raise ValueError("DBPF index lies outside the file")
-        self._parse_index(index_offset, index_count)
+        try:
+            self._parse_index(index_offset, index_count)
+        except struct.error:
+            raise ValueError("Truncated DBPF index") from None
 
     def _parse_index(self, off: int, count: int) -> None:
         data = self._data
@@ -205,14 +219,23 @@ class DBPFReader:
         return [self._decompress_entry(e) for e in self._entries if e.type_id == type_id]
 
     def _decompress_entry(self, entry: IndexEntry) -> bytes:
-        raw = self._data[entry.offset : entry.offset + entry.compressed_size]
+        end = entry.offset + entry.compressed_size
+        if end > len(self._data):
+            raise ValueError(f"Resource 0x{entry.type_id:08X} lies outside the file")
+        raw = self._data[entry.offset : end]
         if entry.compression == COMPRESS_NONE:
-            return raw
-        if entry.compression == COMPRESS_ZLIB:
-            return zlib.decompress(raw)
-        if entry.compression == COMPRESS_INTERNAL:
-            return refpack_decompress(raw)
-        raise ValueError(f"Unsupported compression 0x{entry.compression:04X}")
+            out = raw
+        elif entry.compression == COMPRESS_ZLIB:
+            out = zlib.decompressobj().decompress(raw, entry.size + 1)
+        elif entry.compression == COMPRESS_INTERNAL:
+            out = refpack_decompress(raw)
+        else:
+            raise ValueError(f"Unsupported compression 0x{entry.compression:04X}")
+        if len(out) != entry.size:
+            raise ValueError(
+                f"Resource 0x{entry.type_id:08X}: expected {entry.size} bytes, got {len(out)}"
+            )
+        return out
 
 
 class SaveFileParser:

@@ -1,55 +1,64 @@
 """Sims 4 save file (.save) parser.
 
-Save files use the DBPF v2 container format.  Each index entry points to a
-compressed resource (typically LZ4).  This module extracts and decompresses
-resources, then walks well-known resource-type IDs to build structured models.
+A save is a DBPF v2.1 package. One resource of type 0x0000000D holds the whole
+SaveGameData protobuf message (households, Sims, zones, ...); the other resources
+are thumbnails and per-zone data. Resources are compressed with zlib or with the
+game's internal RefPack compression.
 
-References:
-  - https://github.com/cynical-orange/sims4-tools
-  - https://modthesims.info/wiki.php?title=Sims_4:Save_File_Format
+References (local copies in dev/ref/sims4-modding):
+  - TS4 Modders Reference: "Database Package File (DBPF) format" and
+    "Internal Compression of DBPF Files" (Fogity)
+  - Llama Logic LlamaLogic.Protobuf .proto files (MIT), compiled into sims4mcp.protos
 """
 
 from __future__ import annotations
 
-import io
 import struct
+import zlib
 from dataclasses import dataclass
-
-import lz4.block
 from pathlib import Path
 
 from sims4mcp.models import (
-    SaveFile,
+    Career,
     Household,
     HouseholdFunds,
+    SaveFile,
     Sim,
     SimAge,
     SimGender,
-    Moodlet,
-    Career,
-    Skill,
-    Relationship,
 )
+from sims4mcp.protos import FileSerialization_pb2
 
-# DBPF constants
-DBPF_MAGIC = struct.unpack("<I", b"DBPF")[0]  # 0x46425044 on little-endian
-DBPF_HEADER_FMT = "<IHHII"
-DBPF_HEADER_LEN = struct.calcsize(DBPF_HEADER_FMT)  # 16
+DBPF_MAGIC = b"DBPF"
+DBPF_HEADER_LEN = 96
 
-# Well-known resource type IDs (from reverse engineering / sims4-tools)
-TAG_SIM_DESCRIPTION = 0x02459A1C
-TAG_HOUSEHOLD = 0x9D763827
-TAG_SIM_TRAITS = 0xB148A7BB
-TAG_CAREER = 0xB6A8C83E
-TAG_SKILLS = 0xD3C2BDE0
-TAG_OBJECTIVE = 0xEB6917A3
-TAG_INVENTORY = 0xE9E34EEB
-TAG_WORLD = 0xDFE4CE3A
+# Resource types
+TYPE_SAVE_GAME_DATA = 0x0000000D
 
-# Compression type constants (from resource index flags)
-COMPRESS_NONE = 0
-COMPRESS_LZ4 = 1
-COMPRESS_ZLIB = 2
+# Compression types from the index entry
+COMPRESS_NONE = 0x0000
+COMPRESS_ZLIB = 0x5A42
+COMPRESS_DELETED = 0xFFE0
+COMPRESS_STREAMABLE = 0xFFFE
+COMPRESS_INTERNAL = 0xFFFF
+
+# Index header flags: the value is stored once in the index header, not per entry
+INDEX_CONST_TYPE = 0x1
+INDEX_CONST_GROUP = 0x2
+INDEX_CONST_INSTANCE_HI = 0x4
+
+# Game enums (Age and Gender are bit flags in the game's sim_info_types)
+AGE_MAP = {
+    1: SimAge.BABY,
+    2: SimAge.TODDLER,
+    4: SimAge.CHILD,
+    8: SimAge.TEEN,
+    16: SimAge.YOUNG_ADULT,
+    32: SimAge.ADULT,
+    64: SimAge.ELDER,
+    128: SimAge.INFANT,
+}
+GENDER_MAP = {4096: SimGender.MALE, 8192: SimGender.FEMALE}
 
 
 @dataclass
@@ -63,75 +72,140 @@ class IndexEntry:
     compression: int
 
 
+def refpack_decompress(data: bytes) -> bytes:
+    """Decompress the game's internal (RefPack/QFS) compression."""
+    if len(data) < 5 or data[1] != 0xFB:
+        raise ValueError("Not a RefPack stream")
+    flags = data[0]
+    size_len = 4 if flags & 0x80 else 3
+    pos = 2
+    size = int.from_bytes(data[pos : pos + size_len], "big")
+    pos += size_len
+    if flags & 0x01:  # a compressed-size field follows; not needed here
+        pos += size_len
+    out = bytearray()
+    n = len(data)
+    try:
+        _refpack_loop(data, pos, n, size, out)
+    except IndexError:
+        raise ValueError("Truncated RefPack stream") from None
+    if len(out) != size:
+        raise ValueError(f"RefPack size mismatch: header {size}, got {len(out)}")
+    return bytes(out)
+
+
+def _refpack_loop(data: bytes, pos: int, n: int, size: int, out: bytearray) -> None:
+    while pos < n:
+        b0 = data[pos]
+        if b0 < 0x80:
+            b1 = data[pos + 1]
+            pos += 2
+            plain = b0 & 0x03
+            copy = ((b0 & 0x1C) >> 2) + 3
+            dist = ((b0 & 0x60) << 3) + b1 + 1
+        elif b0 < 0xC0:
+            b1, b2 = data[pos + 1], data[pos + 2]
+            pos += 3
+            plain = b1 >> 6
+            copy = (b0 & 0x3F) + 4
+            dist = ((b1 & 0x3F) << 8) + b2 + 1
+        elif b0 < 0xE0:
+            b1, b2, b3 = data[pos + 1], data[pos + 2], data[pos + 3]
+            pos += 4
+            plain = b0 & 0x03
+            copy = ((b0 & 0x0C) << 6) + b3 + 5
+            dist = ((b0 & 0x10) << 12) + (b1 << 8) + b2 + 1
+        elif b0 < 0xFC:
+            pos += 1
+            plain = ((b0 & 0x1F) << 2) + 4
+            copy = 0
+            dist = 0
+        else:  # end block: up to 3 trailing literal bytes
+            pos += 1
+            out += data[pos : pos + (b0 & 0x03)]
+            break
+        if pos + plain > n:
+            raise IndexError
+        out += data[pos : pos + plain]
+        pos += plain
+        if copy:
+            start = len(out) - dist
+            if start < 0:
+                raise ValueError("RefPack back-reference before start of output")
+            if dist >= copy:
+                out += out[start : start + copy]
+            else:  # overlapping copy repeats the last `dist` bytes
+                for i in range(copy):
+                    out.append(out[start + i])
+        if len(out) > size:  # stop early instead of inflating past the declared size
+            return
+
+
 class DBPFReader:
-    """Reads a Sims 4 DBPF v2 save file, decompressing resources on demand."""
+    """Reads a DBPF v2 package (a .save or .package), decompressing resources on demand."""
 
     def __init__(self, path: Path) -> None:
         self.path = path
         self._data = path.read_bytes()
         self._entries: list[IndexEntry] = []
-        self._data_offset = 0
         self._parse_header()
 
     def _parse_header(self) -> None:
         data = self._data
-        magic, major, minor, _unused, index_count = struct.unpack_from(
-            DBPF_HEADER_FMT, data, 0
-        )
-        if magic != DBPF_MAGIC:
-            raise ValueError(f"Not a DBPF file (magic: 0x{magic:08X})")
-        if major < 2:
+        if data[:4] != DBPF_MAGIC:
+            raise ValueError(f"Not a DBPF file (magic: {data[:4]!r})")
+        if len(data) < DBPF_HEADER_LEN:
+            raise ValueError("Truncated DBPF header")
+        major, minor = struct.unpack_from("<II", data, 4)
+        if major != 2:
             raise ValueError(f"Unsupported DBPF version {major}.{minor}; need v2")
+        index_count, index_short, index_size = struct.unpack_from("<III", data, 36)
+        (index_long,) = struct.unpack_from("<Q", data, 64)
+        index_offset = index_short or index_long
+        if index_count == 0:
+            return
+        if index_offset + index_size > len(data):
+            raise ValueError("DBPF index lies outside the file")
+        try:
+            self._parse_index(index_offset, index_count)
+        except struct.error:
+            raise ValueError("Truncated DBPF index") from None
 
-        # DBPF v2 header layout (offset = 16 after the fixed header fields):
-        #   index_size : uint32
-        #   index_compressed : uint32   (0 = uncompressed, 1 = LZ4)
-        #   index_offset : uint64
-        #   reserved : 32 bytes
-        index_size, index_compressed, index_offset = struct.unpack_from(
-            "<IIQ", data, DBPF_HEADER_LEN
-        )
-
-        raw_index = data[index_offset : index_offset + index_size]
-        if index_compressed == COMPRESS_LZ4:
-            raw_index = lz4.block.decompress(
-                raw_index[4:], uncompressed_size=index_size * 4
-            )
-
-        # Data blocks start immediately after the index
-        self._data_offset = index_offset + index_size
-
-        self._parse_index(raw_index, index_count)
-
-    def _parse_index(self, raw: bytes, count: int) -> None:
-        """Parse index entries (each 24 bytes in DBPF v2)."""
-        entry_fmt = "<IIIIII"  # type_id, group_id, instance_hi, instance_lo, compressed_size, flags
-        entry_len = struct.calcsize(entry_fmt)  # 24
-        data_offset = self._data_offset
-        for i in range(count):
-            offset = i * entry_len
-            if offset + entry_len > len(raw):
-                break
-            (type_id,
-             group_id,
-             instance_hi,
-             instance_lo,
-             compressed_size,
-             flags) = struct.unpack_from(entry_fmt, raw, offset)
-            compression = flags & 0xF
-            instance_id = (instance_hi << 32) | (instance_lo & 0xFFFFFFFF)
+    def _parse_index(self, off: int, count: int) -> None:
+        data = self._data
+        (flags,) = struct.unpack_from("<I", data, off)
+        off += 4
+        const: dict[int, int] = {}
+        for bit in (INDEX_CONST_TYPE, INDEX_CONST_GROUP, INDEX_CONST_INSTANCE_HI):
+            if flags & bit:
+                (const[bit],) = struct.unpack_from("<I", data, off)
+                off += 4
+        for _ in range(count):
+            fields = []
+            for bit in (INDEX_CONST_TYPE, INDEX_CONST_GROUP, INDEX_CONST_INSTANCE_HI):
+                if bit in const:
+                    fields.append(const[bit])
+                else:
+                    fields.append(struct.unpack_from("<I", data, off)[0])
+                    off += 4
+            type_id, group_id, instance_hi = fields
+            instance_lo, offset, csize_raw, size = struct.unpack_from("<IIII", data, off)
+            off += 16
+            compression = COMPRESS_NONE
+            if csize_raw & 0x80000000:  # extended entry
+                (compression,) = struct.unpack_from("<H", data, off)
+                off += 4  # compression type + committed flag
             self._entries.append(
                 IndexEntry(
                     type_id=type_id,
                     group_id=group_id,
-                    instance_id=instance_id,
-                    offset=data_offset,
-                    size=compressed_size,
-                    compressed_size=compressed_size,
+                    instance_id=(instance_hi << 32) | instance_lo,
+                    offset=offset,
+                    size=size,
+                    compressed_size=csize_raw & 0x7FFFFFFF,
                     compression=compression,
                 )
             )
-            data_offset += compressed_size
 
     def get_resource(self, type_id: int) -> bytes | None:
         """Find the first resource of *type_id*, decompress and return it."""
@@ -142,27 +216,26 @@ class DBPFReader:
 
     def get_resources(self, type_id: int) -> list[bytes]:
         """Return all resources matching *type_id*."""
-        out = []
-        for entry in self._entries:
-            if entry.type_id == type_id:
-                out.append(self._decompress_entry(entry))
-        return out
+        return [self._decompress_entry(e) for e in self._entries if e.type_id == type_id]
 
     def _decompress_entry(self, entry: IndexEntry) -> bytes:
-        """Read and decompress a single index entry."""
-        raw = self._data
-        start = entry.offset
-        end = start + entry.compressed_size
-        compressed = raw[start:end]
-
-        if entry.compression == COMPRESS_LZ4 and len(compressed) > 4:
-            try:
-                return lz4.block.decompress(compressed[4:])
-            except Exception:
-                pass
-        elif entry.compression == COMPRESS_NONE:
-            return compressed
-        return compressed  # fallback: return as-is
+        end = entry.offset + entry.compressed_size
+        if end > len(self._data):
+            raise ValueError(f"Resource 0x{entry.type_id:08X} lies outside the file")
+        raw = self._data[entry.offset : end]
+        if entry.compression == COMPRESS_NONE:
+            out = raw
+        elif entry.compression == COMPRESS_ZLIB:
+            out = zlib.decompressobj().decompress(raw, entry.size + 1)
+        elif entry.compression == COMPRESS_INTERNAL:
+            out = refpack_decompress(raw)
+        else:
+            raise ValueError(f"Unsupported compression 0x{entry.compression:04X}")
+        if len(out) != entry.size:
+            raise ValueError(
+                f"Resource 0x{entry.type_id:08X}: expected {entry.size} bytes, got {len(out)}"
+            )
+        return out
 
 
 class SaveFileParser:
@@ -172,168 +245,79 @@ class SaveFileParser:
         self.path = path
         self._dbpf = DBPFReader(path)
 
+    def read_save_game_data(self) -> FileSerialization_pb2.SaveGameData:
+        """Return the raw SaveGameData protobuf message of the save."""
+        blobs = self._dbpf.get_resources(TYPE_SAVE_GAME_DATA)
+        if len(blobs) != 1:
+            raise ValueError(f"Expected one SaveGameData resource, found {len(blobs)}")
+        message = FileSerialization_pb2.SaveGameData()
+        message.ParseFromString(blobs[0])
+        return message
+
     def parse(self) -> SaveFile:
-        households: dict[int, Household] = {}
-        sims: dict[int, Sim] = {}
-
-        self._parse_households(households, sims)
-        self._parse_sim_details(sims)
-        self._assign_sims_to_households(households, sims)
-
+        if not self._dbpf._entries:
+            return SaveFile(path=self.path, name=self.path.stem)
+        sgd = self.read_save_game_data()
+        households = {
+            hh.household_id: Household(
+                id=hh.household_id,
+                name=hh.name or "Unnamed",
+                funds=HouseholdFunds(simoleons=float(hh.money)),
+                is_player=hh.is_player,
+            )
+            for hh in sgd.households
+        }
+        for sd in sgd.sims:
+            sim = _sim_from_proto(sd)
+            hh = households.get(sd.household_id)
+            if hh is not None:
+                hh.sims.append(sim)
         return SaveFile(
             path=self.path,
             name=self.path.stem,
             households=list(households.values()),
+            slot_name=sgd.save_slot.slot_name,
+            active_household_id=sgd.save_slot.active_household_id or None,
         )
 
-    def _parse_households(
-        self, households: dict[int, Household], sims: dict[int, Sim]
-    ) -> None:
-        for blob in self._dbpf.get_resources(TAG_HOUSEHOLD):
-            try:
-                self._read_household_blob(blob, households, sims)
-            except Exception:
-                continue
 
-    def _read_household_blob(
-        self,
-        data: bytes,
-        households: dict[int, Household],
-        sims: dict[int, Sim],
-    ) -> None:
-        """Parse a household resource blob — contains household metadata + sim refs."""
-        buf = io.BytesIO(data)
-        _magic = buf.read(4)
-        _version = struct.unpack("<I", buf.read(4))[0]
-
-        # Household ID
-        hh_id = struct.unpack("<Q", buf.read(8))[0]
-
-        # Household name (UTF-16LE)
-        name_len = struct.unpack("<I", buf.read(4))[0]
-        name_raw = buf.read(name_len * 2)
-        name = name_raw.decode("utf-16-le", errors="replace").strip("\x00")
-
-        hh = households.setdefault(hh_id, Household(id=hh_id, name=name or "Unnamed"))
-        hh.name = name or "Unnamed"
-
-        # Funds
-        _ = buf.read(4)  # skip some fields
-        funds_raw = buf.read(8)
-        if len(funds_raw) == 8:
-            hh.funds = HouseholdFunds(simoleons=struct.unpack("<d", funds_raw)[0])
-
-        # Sim count + IDs
-        sim_count = struct.unpack("<I", buf.read(4))[0]
-        for _ in range(sim_count):
-            sim_id = struct.unpack("<Q", buf.read(8))[0]
-            if sim_id not in sims:
-                sims[sim_id] = Sim(id=sim_id, first_name="", last_name="")
-            sims[sim_id].household_id = hh_id
-
-    def _parse_sim_details(self, sims: dict[int, Sim]) -> None:
-        for blob in self._dbpf.get_resources(TAG_SIM_DESCRIPTION):
-            try:
-                self._read_sim_blob(blob, sims)
-            except Exception:
-                continue
-
-    def _read_sim_blob(self, data: bytes, sims: dict[int, Sim]) -> None:
-        """Parse a Sim description resource."""
-        buf = io.BytesIO(data)
-        _magic = buf.read(4)
-        _version = struct.unpack("<I", buf.read(4))[0]
-
-        sim_id = struct.unpack("<Q", buf.read(8))[0]
-        sim = sims.setdefault(sim_id, Sim(id=sim_id, first_name="", last_name=""))
-
-        # First name
-        fname_len = struct.unpack("<I", buf.read(4))[0]
-        fname = buf.read(fname_len * 2).decode("utf-16-le", errors="replace").strip("\x00")
-        sim.first_name = fname or sim.first_name
-
-        # Last name
-        lname_len = struct.unpack("<I", buf.read(4))[0]
-        lname = buf.read(lname_len * 2).decode("utf-16-le", errors="replace").strip("\x00")
-        sim.last_name = lname or sim.last_name
-
-        # Gender
-        _ = buf.read(16)  # skip ahead
-        gender_byte = buf.read(1)
-        if gender_byte:
-            sim.gender = SimGender.MALE if gender_byte[0] == 0 else SimGender.FEMALE
-
-        # Age
-        age_byte = buf.read(1)
-        age_map = {
-            0: SimAge.BABY,
-            1: SimAge.TODDLER,
-            2: SimAge.CHILD,
-            3: SimAge.TEEN,
-            4: SimAge.YOUNG_ADULT,
-            5: SimAge.ADULT,
-            6: SimAge.ELDER,
-        }
-        if age_byte:
-            sim.age = age_map.get(age_byte[0])
-
-        # Traits (read from the blob if present)
-        if TAG_SIM_TRAITS:
-            traits_raw = self._dbpf.get_resource(TAG_SIM_TRAITS)
-            if traits_raw:
-                self._read_traits(traits_raw, sims)
-
-        # Career
-        career_raw = self._dbpf.get_resource(TAG_CAREER)
-        if career_raw:
-            self._read_careers(career_raw, sims)
-
-    def _read_traits(self, data: bytes, sims: dict[int, Sim]) -> None:
-        buf = io.BytesIO(data)
-        _magic = buf.read(4)
-        _version = struct.unpack("<I", buf.read(4))[0]
-        sim_id = struct.unpack("<Q", buf.read(8))[0]
-        if sim_id not in sims:
-            return
-        count = struct.unpack("<I", buf.read(4))[0]
-        traits = []
-        for _ in range(count):
-            tlen = struct.unpack("<I", buf.read(4))[0]
-            trait = buf.read(tlen * 2).decode("utf-16-le", errors="replace").strip("\x00")
-            if trait:
-                traits.append(trait)
-        sims[sim_id].traits = traits
-
-    def _read_careers(self, data: bytes, sims: dict[int, Sim]) -> None:
-        buf = io.BytesIO(data)
-        _magic = buf.read(4)
-        _version = struct.unpack("<I", buf.read(4))[0]
-        sim_id = struct.unpack("<Q", buf.read(8))[0]
-        if sim_id not in sims:
-            return
-        _ = buf.read(8)  # skip some fields
-        name_len = struct.unpack("<I", buf.read(4))[0]
-        name = buf.read(name_len * 2).decode("utf-16-le", errors="replace").strip("\x00")
-        level = struct.unpack("<I", buf.read(4))[0]
-        sims[sim_id].career = Career(name=name, level=level)
-
-    def _assign_sims_to_households(
-        self, households: dict[int, Household], sims: dict[int, Sim]
-    ) -> None:
-        for sim in sims.values():
-            if sim.household_id and sim.household_id in households:
-                households[sim.household_id].sims.append(sim)
+def _sim_from_proto(sd: FileSerialization_pb2.SimData) -> Sim:
+    attrs = sd.attributes
+    # Trait and career ids are tuning instance ids; names need the game's tuning files.
+    careers = attrs.sim_careers.careers
+    career = (
+        Career(
+            name=f"0x{careers[0].career_uid:016X}",
+            level=careers[0].user_display_level or careers[0].track_level + 1,
+            track=f"0x{careers[0].track_uid:016X}" if careers[0].track_uid else None,
+        )
+        if careers
+        else None
+    )
+    death_type = attrs.death_tracker.death_type
+    return Sim(
+        id=sd.sim_id,
+        first_name=sd.first_name,
+        last_name=sd.last_name,
+        age=AGE_MAP.get(sd.age),
+        gender=GENDER_MAP.get(sd.gender),
+        traits=[f"0x{t:016X}" for t in attrs.trait_tracker.trait_ids],
+        career=career,
+        money=float(sd.money),
+        household_id=sd.household_id or None,
+        is_death=bool(death_type),
+        death_type=str(death_type) if death_type else None,
+    )
 
 
 def find_saves(search_path: Path | None = None) -> list[Path]:
-    """Locate Sims 4 save files in the standard user directory."""
+    """Locate Sims 4 save files, oldest first, so callers take the newest with [-1]."""
     default = Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
     root = search_path or default
     if not root.is_dir():
         return []
-    return sorted(
-        p for p in root.iterdir() if p.suffix == ".save" or ".save." in p.name
-    )
+    saves = [p for p in root.iterdir() if p.suffix == ".save" or ".save." in p.name]
+    return sorted(saves, key=lambda p: p.stat().st_mtime)
 
 
 def load_save(path: str | Path) -> SaveFile:

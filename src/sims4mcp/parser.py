@@ -310,7 +310,7 @@ class SaveFileParser:
             for hh in sgd.households
         }
         names_by_id = {sd.sim_id: f"{sd.first_name} {sd.last_name}".strip() for sd in sgd.sims}
-        female = {sd.sim_id for sd in sgd.sims if sd.gender == 8192}
+        female = {sd.sim_id for sd in sgd.sims if GENDER_MAP.get(sd.gender) == SimGender.FEMALE}
         relationships = _relationships_by_sim(sgd, names_by_id, female, self.names)
         for sd in sgd.sims:
             sim = _sim_from_proto(sd, self.names)
@@ -440,6 +440,8 @@ def _moodlets(commodities: Any, names: GameNames | None) -> list[Moodlet]:
     return out
 
 
+# shortcut: only "{Mn.x}{Fn.y}" pairs in that order; other forms stay raw (none in game text
+# today), extend if a pack adds them.
 _GENDER_PAIR = re.compile(r"\{M(\d)\.([^}]*)\}\{F\1\.([^}]*)\}")
 
 

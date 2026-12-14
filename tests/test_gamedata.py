@@ -100,6 +100,14 @@ def make_names() -> GameNames:
     )
 
 
+def test_gendered_text() -> None:
+    from sims4mcp.parser import _gendered
+
+    text = "{M1.Anh}{F1.Chị} của {M0.cậu ấy}{F0.cô ấy}"
+    assert _gendered(text, me_female=True, other_female=False) == "Anh của cô ấy"
+    assert _gendered("Bạn Tốt", me_female=False, other_female=True) == "Bạn Tốt"
+
+
 def test_tuning_hash_is_fnv1_64() -> None:
     assert tuning_hash("a") == 0xAF63BD4C8601B7BE  # FNV-1 64 test vector
     assert tuning_hash("A") == tuning_hash("a")

@@ -37,8 +37,14 @@ KINDS = {
     "RelationshipBit": ("relationship_bit", "display_name"),
     "Aspiration": ("aspiration", "display_name"),
 }
-EXTRA_COLUMNS = ("trait_type", "cas_trait_hidden", "hidden", "visible", "skill_level_type",
-                 "mood_type")
+EXTRA_COLUMNS = (
+    "trait_type",
+    "cas_trait_hidden",
+    "hidden",
+    "visible",
+    "skill_level_type",
+    "mood_type",
+)
 MODULE_SKILL = "statistics.skill.Skill"
 MODULE_RELATIONSHIP = "relationships.relationship_track.RelationshipTrack"
 
@@ -67,11 +73,15 @@ def default_names_path() -> Path:
 def simulation_packages(game_dir: Path) -> list[Path]:
     """Tuning packages, base game first; within a pack the full build before its delta."""
     packs = sorted(p.name for p in game_dir.iterdir() if p.is_dir() and PACK_DIR.match(p.name))
-    candidates = [game_dir / "Data" / "Simulation" / "SimulationFullBuild0.package",
-                  game_dir / "Data" / "Simulation" / "SimulationDeltaBuild0.package"]
+    candidates = [
+        game_dir / "Data" / "Simulation" / "SimulationFullBuild0.package",
+        game_dir / "Data" / "Simulation" / "SimulationDeltaBuild0.package",
+    ]
     for pack in packs:
-        candidates += [game_dir / pack / "SimulationFullBuild0.package",
-                       game_dir / "Delta" / pack / "SimulationDeltaBuild0.package"]
+        candidates += [
+            game_dir / pack / "SimulationFullBuild0.package",
+            game_dir / "Delta" / pack / "SimulationDeltaBuild0.package",
+        ]
     return [p for p in candidates if p.is_file()]
 
 
@@ -124,8 +134,11 @@ def _index_simdata(
         return
     if head.schema == "Mood":
         mood_keys = [k for k in sd.vector(row.get("mood_names", (None, 0))) if k]
-        tuning[str(instance)] = {"kind": "mood", "tuning": head.name,
-                                 "key": mood_keys[0] if mood_keys else 0}
+        tuning[str(instance)] = {
+            "kind": "mood",
+            "tuning": head.name,
+            "key": mood_keys[0] if mood_keys else 0,
+        }
         return
     kind_col = KINDS.get(head.schema)
     if kind_col is None and "buff_name" in row:  # Buff and its subclasses (ClothingBuff, ...)
@@ -169,8 +182,10 @@ def build_names(
                         _index_simdata(SimData(data), entry.instance_id, tuning, modules)
                 except (ValueError, struct.error, KeyError, IndexError):
                     skipped += 1  # one unreadable resource should not stop the whole build
-        say(f"[{i}/{len(packages)}] {path.parent.name}/{path.name} {time.time() - t0:.0f}s"
-            + (f", {skipped} skipped" if skipped else ""))
+        say(
+            f"[{i}/{len(packages)}] {path.parent.name}/{path.name} {time.time() - t0:.0f}s"
+            + (f", {skipped} skipped" if skipped else "")
+        )
     keys = {e["key"] for e in tuning.values() if e["key"]}
     english = _read_strings(string_packages(game_dir), keys)
     say(f"English strings: {len(english)}/{len(keys)}")
@@ -184,8 +199,14 @@ def build_names(
             entry["vi"] = translated[key]
     target = out or default_names_path()
     target.parent.mkdir(parents=True, exist_ok=True)
-    payload = {"version": 1, "game_dir": str(game_dir), "built": time.strftime("%Y-%m-%d %H:%M"),
-               "translations": [str(p) for p in translations], **modules, "tuning": tuning}
+    payload = {
+        "version": 1,
+        "game_dir": str(game_dir),
+        "built": time.strftime("%Y-%m-%d %H:%M"),
+        "translations": [str(p) for p in translations],
+        **modules,
+        "tuning": tuning,
+    }
     target.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
     return target
 
@@ -205,7 +226,11 @@ class GameNames:
         target = path or default_names_path()
         if not target.is_file():
             return None
-        return cls(json.loads(target.read_text(encoding="utf-8")))
+        try:
+            return cls(json.loads(target.read_text(encoding="utf-8")))
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            print(f"sims4mcp: ignoring name index {target}: {exc}", file=sys.stderr)
+            return None
 
     def entry(self, tuning_id: int) -> dict[str, Any] | None:
         return self.tuning.get(str(tuning_id))

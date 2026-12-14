@@ -336,7 +336,7 @@ def _name(names: GameNames | None, tuning_id: int) -> str:
 def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) -> Sim:
     attrs = sd.attributes
     death_type = attrs.death_tracker.death_type
-    traits, likes = _traits(attrs.trait_tracker.trait_ids, names)
+    traits, likes, dislikes = _traits(attrs.trait_tracker.trait_ids, names)
     return Sim(
         id=sd.sim_id,
         first_name=sd.first_name,
@@ -345,6 +345,7 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
         gender=GENDER_MAP.get(sd.gender),
         traits=traits,
         likes=likes,
+        dislikes=dislikes,
         career=_career(attrs.sim_careers.careers, names),
         skills=_skills(attrs.skill_tracker.skills, names),
         moodlets=_moodlets(attrs.commodity_tracker.commodities, names),
@@ -356,40 +357,57 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
     )
 
 
-def _traits(trait_ids: Iterable[int], names: GameNames | None) -> tuple[list[str], list[str]]:
-    """Split trait ids into shown traits and likes; drop hidden ones when names are known."""
+def _traits(
+    trait_ids: Iterable[int], names: GameNames | None
+) -> tuple[list[str], list[str], list[str]]:
+    """Split trait ids into shown traits, likes and dislikes; drop hidden ones when named."""
     if names is None:
-        return [_hex(t) for t in trait_ids], []
+        return [_hex(t) for t in trait_ids], [], []
     traits: list[str] = []
     likes: list[str] = []
+    dislikes: list[str] = []
     for t in trait_ids:
         entry = names.entry(t)
         if entry is None:
             traits.append(_hex(t))
         elif entry["kind"] == "preference":
-            likes.append(_name(names, t))
+            # The game tunes dislikes as preferences named trait_SimPreference_Dislikes_*.
+            target = dislikes if "_Dislikes_" in entry["tuning"] else likes
+            target.append(_name(names, t))
         elif names.is_visible_trait(entry):
             traits.append(_name(names, t))
-    return traits, likes
+    return traits, likes, dislikes
 
 
 def _career(careers: Any, names: GameNames | None) -> Career | None:
     if not careers:
         return None
-    c = careers[0]
+    c = _main_career(careers, names)
     level = c.user_display_level or c.track_level + 1
     title = None
     track_entry = names.entry(c.track_uid) if names else None
     if track_entry and names:
+        # career_levels holds only this track's levels (a branch starts again at 0), so index by
+        # track_level; user_display_level counts across the whole career.
         levels = track_entry.get("levels") or []
-        if 0 < level <= len(levels):
-            title = names.name(levels[level - 1])
+        if 0 <= c.track_level < len(levels):
+            title = names.name(levels[c.track_level])
     return Career(
         name=_name(names, c.track_uid) if track_entry else _name(names, c.career_uid),
         level=level,
         track=_hex(c.track_uid) if c.track_uid else None,
         title=title,
     )
+
+
+def _main_career(careers: Any, names: GameNames | None) -> Any:
+    """The job a Sim works, ahead of school (teens hold a school career plus a part-time job)."""
+    if names is not None:
+        for c in careers:
+            entry = names.entry(c.track_uid)
+            if entry is None or "School" not in entry["tuning"]:
+                return c
+    return careers[0]
 
 
 def _skills(skills: Any, names: GameNames | None) -> list[Skill]:

@@ -66,6 +66,7 @@ class Sim:
     gender: SimGender | None = None
     traits: list[str] = field(default_factory=list)
     likes: list[str] = field(default_factory=list)
+    dislikes: list[str] = field(default_factory=list)
     moodlets: list[Moodlet] = field(default_factory=list)
     career: Career | None = None
     skills: list[Skill] = field(default_factory=list)

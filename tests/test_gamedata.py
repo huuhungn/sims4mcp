@@ -40,6 +40,19 @@ def make_names() -> GameNames:
                     "levels": [0x901, 0x902, 0x903],
                 },
                 str(0x903): {"kind": "career_level", "tuning": "lvl3", "key": 4, "en": "Artist"},
+                str(0xE00): {"kind": "career_track", "tuning": "career_HighSchool", "key": 10},
+                str(0x3001): {
+                    "kind": "preference",
+                    "tuning": "trait_SimPreference_Likes_Pink",
+                    "key": 11,
+                    "en": "Likes Pink",
+                },
+                str(0x3002): {
+                    "kind": "preference",
+                    "tuning": "trait_SimPreference_Dislikes_Comedy",
+                    "key": 12,
+                    "en": "Dislikes Comedy",
+                },
                 str(0x5001): {
                     "kind": "skill",
                     "tuning": "Major_Charisma",
@@ -86,6 +99,12 @@ def test_name_prefers_translation() -> None:
     assert names.name(0x1234) is None
 
 
+def test_broken_index_is_ignored(tmp_path: Path) -> None:
+    bad = tmp_path / "names.json"
+    bad.write_text("{not json", encoding="utf-8")
+    assert GameNames.load(bad) is None
+
+
 def test_skill_level_is_cumulative() -> None:
     names = make_names()
     assert names.skill_level(0x5001, 99) == 0
@@ -106,7 +125,8 @@ def test_save_with_names(tmp_path: Path) -> None:
     jane = next(s for s in load_save(p, make_names()).sims if s.first_name == "Jane")
     assert jane.traits == ["Vui Vẻ"]  # the walk style trait is not a personality trait
     assert jane.career is not None
-    assert (jane.career.name, jane.career.level, jane.career.title) == ("Painter", 3, "Artist")
+    assert (jane.career.name, jane.career.level, jane.career.title) == ("Painter", 7, "Artist")
+    assert (jane.likes, jane.dislikes) == (["Likes Pink"], ["Dislikes Comedy"])
     assert [(s.name, s.level) for s in jane.skills] == [("Thần Thái", 2)]
     assert jane.mood == "Vui"
     assert jane.moodlets == []  # neither the motive nor the hidden commodity is a moodlet

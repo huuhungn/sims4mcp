@@ -7,6 +7,7 @@ from pathlib import Path
 
 class SimAge(StrEnum):
     BABY = "baby"
+    INFANT = "infant"
     TODDLER = "toddler"
     CHILD = "child"
     TEEN = "teen"
@@ -76,6 +77,7 @@ class Household:
     id: int
     name: str
     funds: HouseholdFunds | None = None
+    is_player: bool = False
     sims: list[Sim] = field(default_factory=list)
 
 
@@ -84,6 +86,8 @@ class SaveFile:
     path: Path
     name: str
     households: list[Household] = field(default_factory=list)
+    slot_name: str = ""
+    active_household_id: int | None = None
 
     @property
     def sims(self) -> list[Sim]:

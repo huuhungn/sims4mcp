@@ -53,6 +53,7 @@ def test_sim_with_full_data() -> None:
 def test_sim_age_enum_values() -> None:
     assert list(SimAge) == [
         SimAge.BABY,
+        SimAge.INFANT,
         SimAge.TODDLER,
         SimAge.CHILD,
         SimAge.TEEN,

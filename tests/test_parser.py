@@ -1,102 +1,127 @@
 from __future__ import annotations
 
+import os
 import struct
 from pathlib import Path
 
 import pytest
+from conftest import (
+    COMPRESS_INTERNAL,
+    COMPRESS_ZLIB,
+    make_dbpf_v2,
+    make_save_game_data,
+    refpack_literal,
+)
 
-from sims4mcp.parser import DBPFReader, SaveFileParser, find_saves, load_save
-from sims4mcp.models import SimAge
+from sims4mcp.models import SimAge, SimGender
+from sims4mcp.parser import DBPFReader, find_saves, load_save, refpack_decompress
 
-from conftest import make_dbpf_v2, make_household_blob, make_sim_description_blob
+
+class TestRefPack:
+    def test_literal_roundtrip(self) -> None:
+        data = bytes(range(256)) * 3 + b"xyz"
+        assert refpack_decompress(refpack_literal(data)) == data
+
+    def test_back_reference_overlapping(self) -> None:
+        # 1 literal "a" carried by a 2-byte copy block, then copy 9 bytes from distance 1
+        # b0 = 0b0_00_110_01: plain 1, copy (6 + 3) = 9, dist high bits 0; b1 = 0 -> dist 1
+        stream = bytes([0x10, 0xFB, 0, 0, 10, 0b00011001, 0x00]) + b"a" + bytes([0xFC])
+        assert refpack_decompress(stream) == b"a" * 10
+
+    def test_size_mismatch_raises(self) -> None:
+        stream = bytearray(refpack_literal(b"abcd"))
+        stream[4] = 9
+        with pytest.raises(ValueError, match="size mismatch"):
+            refpack_decompress(bytes(stream))
+
+    def test_rejects_non_refpack(self) -> None:
+        with pytest.raises(ValueError, match="Not a RefPack"):
+            refpack_decompress(b"\x78\x9c\x00\x00\x00")
 
 
 class TestDBPFReader:
     def test_rejects_non_dbpf_magic(self, tmp_path: Path) -> None:
         p = tmp_path / "bad.save"
-        p.write_bytes(b"NOTA" + b"\x00" * 60)
+        p.write_bytes(b"NOTA" + b"\x00" * 92)
         with pytest.raises(ValueError, match="Not a DBPF file"):
             DBPFReader(p)
 
     def test_rejects_v1_header(self, tmp_path: Path) -> None:
-        header = struct.pack("<IHHII", struct.unpack("<I", b"DBPF")[0], 1, 0, 0, 0)
         p = tmp_path / "v1.save"
-        p.write_bytes(header + b"\x00" * 48)
+        p.write_bytes(b"DBPF" + struct.pack("<II", 1, 0) + b"\x00" * 84)
         with pytest.raises(ValueError, match="Unsupported DBPF version"):
             DBPFReader(p)
 
     def test_empty_index(self, tmp_path: Path) -> None:
-        raw = make_dbpf_v2([])
         p = tmp_path / "empty.save"
-        p.write_bytes(raw)
-        reader = DBPFReader(p)
-        assert len(reader._entries) == 0
+        p.write_bytes(make_dbpf_v2([]))
+        assert DBPFReader(p)._entries == []
 
-    def test_single_resource_uncompressed(self, tmp_path: Path) -> None:
-        content = b"hello world"
-        raw = make_dbpf_v2([(0x12345678, content)])
+    @pytest.mark.parametrize("compression", [0, COMPRESS_ZLIB, COMPRESS_INTERNAL])
+    def test_resource_roundtrip(self, tmp_path: Path, compression: int) -> None:
+        content = b"hello world, hello world, hello world"
         p = tmp_path / "single.save"
-        p.write_bytes(raw)
-        reader = DBPFReader(p)
-        assert len(reader._entries) == 1
-        data = reader.get_resource(0x12345678)
-        assert data is not None
-        assert data == content
-
-    def test_get_resource_returns_none_if_missing(self, tmp_path: Path) -> None:
-        raw = make_dbpf_v2([(0xAAAAAAAA, b"something")])
-        p = tmp_path / "missing.save"
-        p.write_bytes(raw)
-        reader = DBPFReader(p)
-        assert reader.get_resource(0xBBBBBBBB) is None
-
-    def test_multiple_resources(self, tmp_path: Path) -> None:
-        r1 = make_household_blob(1, "A", 100.0)
-        r2 = make_sim_description_blob(100, "Foo", "Bar")
-        raw = make_dbpf_v2([(0x9D763827, r1), (0x02459A1C, r2)])
-        p = tmp_path / "multi.save"
-        p.write_bytes(raw)
+        p.write_bytes(make_dbpf_v2([(0x12345678, content), (0xD, b"other")], compression))
         reader = DBPFReader(p)
         assert len(reader._entries) == 2
-        assert reader.get_resource(0x9D763827) is not None
-        assert reader.get_resource(0x02459A1C) is not None
+        assert reader.get_resource(0x12345678) == content
+        assert reader.get_resources(0xD) == [b"other"]
+        assert reader.get_resource(0xBBBBBBBB) is None
 
 
 class TestSaveFileParser:
     def test_parse_minimal_save(self, minimal_save: Path) -> None:
         sf = load_save(minimal_save)
         assert sf.name == "test_save"
+        assert sf.slot_name == "Test Slot"
+        assert sf.active_household_id == 1
         assert len(sf.households) == 1
-        assert sf.households[0].name == "Test Family"
-        assert sf.households[0].funds is not None
+        hh = sf.households[0]
+        assert hh.name == "Test Family"
+        assert hh.funds is not None and hh.funds.simoleons == 20000
+        assert hh.is_player
 
     def test_parse_sim_in_save(self, minimal_save: Path) -> None:
-        sf = load_save(minimal_save)
-        sims = sf.sims
-        assert len(sims) == 1
-        sim = sims[0]
-        assert sim.first_name == "Jane"
-        assert sim.last_name == "Doe"
-        assert sim.id == 1001
+        sim = load_save(minimal_save).sims[0]
+        assert (sim.id, sim.first_name, sim.last_name) == (1001, "Jane", "Doe")
+        assert sim.age == SimAge.ADULT
+        assert sim.gender == SimGender.FEMALE
+        assert sim.traits == ["0x00000000000216AE", "0x0000000000002386"]
+        assert sim.career is not None and sim.career.level == 3
+        assert sim.household_id == 1
 
-    def test_parse_save_no_households(self, tmp_path: Path) -> None:
-        raw = make_dbpf_v2([])
+    def test_zlib_save(self, tmp_path: Path) -> None:
+        p = tmp_path / "z.save"
+        p.write_bytes(make_dbpf_v2([(0xD, make_save_game_data())], COMPRESS_ZLIB))
+        assert load_save(p).sims[0].first_name == "Jane"
+
+    def test_parse_save_no_resources(self, tmp_path: Path) -> None:
         p = tmp_path / "empty.save"
-        p.write_bytes(raw)
+        p.write_bytes(make_dbpf_v2([]))
         sf = load_save(p)
         assert sf.name == "empty"
-        assert len(sf.households) == 0
+        assert sf.households == []
 
-    def test_load_save_roundtrip(self, minimal_save: Path) -> None:
-        sf = load_save(str(minimal_save))
-        assert len(sf.sims) == 1
-        assert sf.sims[0].first_name == "Jane"
+    def test_missing_save_game_data_raises(self, tmp_path: Path) -> None:
+        p = tmp_path / "nosgd.save"
+        p.write_bytes(make_dbpf_v2([(0x6, b"zone")]))
+        with pytest.raises(ValueError, match="Expected one SaveGameData"):
+            load_save(p)
+
+
+@pytest.mark.skipif(
+    not os.environ.get("SIMS4MCP_REAL_SAVE"), reason="set SIMS4MCP_REAL_SAVE to a real .save"
+)
+def test_real_save() -> None:
+    sf = load_save(os.environ["SIMS4MCP_REAL_SAVE"])
+    assert sf.households and sf.sims
+    assert all(s.first_name for s in sf.sims)
+    assert any(h.is_player for h in sf.households)
 
 
 class TestFindSaves:
     def test_find_saves_returns_empty_for_nonexistent(self, tmp_path: Path) -> None:
-        result = find_saves(tmp_path / "nope")
-        assert result == []
+        assert find_saves(tmp_path / "nope") == []
 
     def test_find_saves_finds_save_files(self, tmp_path: Path) -> None:
         (tmp_path / "slot_00000001.save").write_bytes(b"x")
@@ -104,8 +129,6 @@ class TestFindSaves:
         (tmp_path / "not_a_save.txt").write_bytes(b"x")
         result = find_saves(tmp_path)
         assert len(result) == 2
-        assert all(p.suffix == ".save" or ".save." in p.name for p in result)
 
     def test_find_saves_defaults_to_documents(self) -> None:
-        result = find_saves()
-        assert isinstance(result, list)
+        assert isinstance(find_saves(), list)

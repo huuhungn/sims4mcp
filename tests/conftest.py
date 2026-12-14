@@ -27,18 +27,26 @@ def refpack_literal(data: bytes) -> bytes:
     return bytes(out)
 
 
-def make_dbpf_v2(resources: list[tuple[int, bytes]], compression: int = COMPRESS_NONE) -> bytes:
-    """Build a DBPF v2.1 package laid out like the game's: header, data, index."""
+def make_dbpf_v2(
+    resources: list[tuple[int, bytes]] | list[tuple[int, bytes, int]],
+    compression: int = COMPRESS_NONE,
+) -> bytes:
+    """Build a DBPF v2.1 package laid out like the game's: header, data, index.
+
+    A resource is (type, content) with instance ids 1, 2, ... or (type, content, instance).
+    """
     body = bytearray()
     entries = []
-    for i, (type_id, content) in enumerate(resources):
+    for i, res in enumerate(resources):
+        type_id, content = res[0], res[1]
+        instance = res[2] if len(res) > 2 else i + 1
         if compression == COMPRESS_ZLIB:
             stored = zlib.compress(content)
         elif compression == COMPRESS_INTERNAL:
             stored = refpack_literal(content)
         else:
             stored = content
-        entries.append((type_id, i + 1, 96 + len(body), len(stored), len(content)))
+        entries.append((type_id, instance, 96 + len(body), len(stored), len(content)))
         body += stored
     index = bytearray(struct.pack("<II", 0x2, 0))  # flags: constant group 0
     for type_id, instance, offset, csize, size in entries:
@@ -75,6 +83,7 @@ def make_save_game_data() -> bytes:
     )
     sim.attributes.commodity_tracker.commodities.add(name_hash=0x6002, value=50)  # a motive
     sim.current_mood = 0x7001
+    sgd.households.add(household_id=2, name="Roe").sims.ids.append(1002)
     sgd.sims.add(
         sim_id=1002, household_id=2, first_name="Bob", last_name="Roe", age=32, gender=4096
     )
@@ -84,6 +93,8 @@ def make_save_game_data() -> bytes:
     rel.bidirectional_relationship_data.tracks.add(track_id=16650, value=72.0)
     rel.bidirectional_relationship_data.tracks.add(track_id=16651, value=-10.0)
     rel.bidirectional_relationship_data.bits.extend([0x8001, 0x8002])
+    rel.sim_a_relationship_data.bits.append(0x8003)  # Jane's own view of Bob
+    rel.sim_b_relationship_data.bits.append(0x8004)  # Bob's own view of Jane
     return sgd.SerializeToString()
 
 

@@ -14,6 +14,7 @@ References (local copies in dev/ref/sims4-modding):
 from __future__ import annotations
 
 import os
+import re
 import struct
 import zlib
 from collections.abc import Iterable
@@ -309,7 +310,8 @@ class SaveFileParser:
             for hh in sgd.households
         }
         names_by_id = {sd.sim_id: f"{sd.first_name} {sd.last_name}".strip() for sd in sgd.sims}
-        relationships = _relationships_by_sim(sgd, names_by_id, self.names)
+        female = {sd.sim_id for sd in sgd.sims if GENDER_MAP.get(sd.gender) == SimGender.FEMALE}
+        relationships = _relationships_by_sim(sgd, names_by_id, female, self.names)
         for sd in sgd.sims:
             sim = _sim_from_proto(sd, self.names)
             sim.relationships = relationships.get(sd.sim_id, [])
@@ -438,8 +440,23 @@ def _moodlets(commodities: Any, names: GameNames | None) -> list[Moodlet]:
     return out
 
 
+# shortcut: only "{Mn.x}{Fn.y}" pairs in that order; other forms stay raw (none in game text
+# today), extend if a pack adds them.
+_GENDER_PAIR = re.compile(r"\{M(\d)\.([^}]*)\}\{F\1\.([^}]*)\}")
+
+
+def _gendered(text: str, me_female: bool, other_female: bool) -> str:
+    """Resolve {M0.he}{F0.she} (token 0, the Sim) and {M1.x}{F1.y} (token 1, the other Sim)."""
+    return _GENDER_PAIR.sub(
+        lambda m: m[3] if (me_female if m[1] == "0" else other_female) else m[2], text
+    )
+
+
 def _relationships_by_sim(
-    sgd: FileSerialization_pb2.SaveGameData, sim_names: dict[int, str], names: GameNames | None
+    sgd: FileSerialization_pb2.SaveGameData,
+    sim_names: dict[int, str],
+    female: set[int],
+    names: GameNames | None,
 ) -> dict[int, list[Relationship]]:
     friendship = (names.friendship_track if names else None) or FRIENDSHIP_TRACK
     romance = (names.romance_track if names else None) or ROMANCE_TRACK
@@ -447,17 +464,28 @@ def _relationships_by_sim(
     for rel in sgd.save_slot.gameplay_data.relationship_service.relationships:
         data = rel.bidirectional_relationship_data
         tracks = {t.track_id: t.value for t in data.tracks}
-        bits = [names.name(b) for b in data.bits if names and names.is_visible_bit(b)]
-        for me, other in ((rel.sim_id_a, rel.sim_id_b), (rel.sim_id_b, rel.sim_id_a)):
+        # sim_a_relationship_data holds A's own bits about B (e.g. "B is my daughter"), and the
+        # reverse for B.
+        sides = (
+            (rel.sim_id_a, rel.sim_id_b, rel.sim_a_relationship_data),
+            (rel.sim_id_b, rel.sim_id_a, rel.sim_b_relationship_data),
+        )
+        for me, other, own in sides:
             if other not in sim_names:
                 continue
+            bits: list[str] = []
+            if names:
+                for b in [*data.bits, *own.bits]:
+                    text = names.name(b) if names.is_visible_bit(b) else None
+                    if text:
+                        bits.append(_gendered(text, me in female, other in female))
             out.setdefault(me, []).append(
                 Relationship(
                     sim_id=other,
                     sim_name=sim_names[other],
                     friendship=tracks.get(friendship, 0.0),
                     romance=tracks.get(romance, 0.0),
-                    bits=[b for b in bits if b],
+                    bits=list(dict.fromkeys(bits)),
                 )
             )
     return out

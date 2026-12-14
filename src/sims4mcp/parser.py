@@ -452,6 +452,31 @@ def _gendered(text: str, me_female: bool, other_female: bool) -> str:
     )
 
 
+def _add_bits(
+    r: Relationship, bit_ids: list[int], names: GameNames, me_female: bool, other_female: bool
+) -> None:
+    """Sort bits into plain bits, attraction, satisfaction and sentiments by tuning name."""
+    for b in bit_ids:
+        entry = names.entry(b)
+        text = names.name(b) if entry and (entry.get("vi") or entry.get("en")) else None
+        if entry is None or text is None:
+            continue
+        text = _gendered(text, me_female, other_female)
+        tuning = entry["tuning"].lower()
+        if tuning.startswith("sentimentbit_"):  # tuned invisible, but the game lists sentiments
+            if text not in r.sentiments:
+                r.sentiments.append(text)
+        elif tuning.startswith(("relbit_attraction_", "relbit_relsat_")):
+            # Neutral is the default for nearly every pair, so only a real feeling is kept.
+            if "_neutral" not in tuning:
+                if tuning.startswith("relbit_attraction_"):
+                    r.attraction = text
+                else:
+                    r.satisfaction = text
+        elif names.is_visible_bit(b) and text not in r.bits:
+            r.bits.append(text)
+
+
 def _relationships_by_sim(
     sgd: FileSerialization_pb2.SaveGameData,
     sim_names: dict[int, str],
@@ -473,21 +498,15 @@ def _relationships_by_sim(
         for me, other, own in sides:
             if other not in sim_names:
                 continue
-            bits: list[str] = []
-            if names:
-                for b in [*data.bits, *own.bits]:
-                    text = names.name(b) if names.is_visible_bit(b) else None
-                    if text:
-                        bits.append(_gendered(text, me in female, other in female))
-            out.setdefault(me, []).append(
-                Relationship(
-                    sim_id=other,
-                    sim_name=sim_names[other],
-                    friendship=tracks.get(friendship, 0.0),
-                    romance=tracks.get(romance, 0.0),
-                    bits=list(dict.fromkeys(bits)),
-                )
+            r = Relationship(
+                sim_id=other,
+                sim_name=sim_names[other],
+                friendship=tracks.get(friendship, 0.0),
+                romance=tracks.get(romance, 0.0),
             )
+            if names:
+                _add_bits(r, [*data.bits, *own.bits], names, me in female, other in female)
+            out.setdefault(me, []).append(r)
     return out
 
 

@@ -8,6 +8,7 @@ from conftest import make_dbpf_v2, make_save_game_data
 
 from sims4mcp.gamedata import SIMDATA, STBL, GameNames, build_names, stbl_entries, tuning_hash
 from sims4mcp.parser import COMPRESS_DELETED, load_save
+from sims4mcp.report import sim_lines
 from sims4mcp.simdata import SimData
 
 
@@ -75,6 +76,25 @@ def make_names() -> GameNames:
                     "key": 9,
                     "visible": False,
                     "en": "Debug (DNT)",
+                },
+                str(0x8005): {
+                    "kind": "relationship_bit",
+                    "tuning": "relBit_Attraction_5_Actor_VeryAttractedTo_Target",
+                    "key": 15,
+                    "vi": "Rất Hấp Dẫn",
+                },
+                str(0x8006): {
+                    "kind": "relationship_bit",
+                    "tuning": "relBit_RelSat_3_Actor_NeutralWith_Target",
+                    "key": 16,
+                    "vi": "Ổn",
+                },
+                str(0x8007): {
+                    "kind": "relationship_bit",
+                    "tuning": "sentimentBit_Actor_HurtBy_Target_ST_generic",
+                    "key": 17,
+                    "visible": False,
+                    "vi": "Tổn Thương",
                 },
                 str(0x8003): {
                     "kind": "relationship_bit",
@@ -157,6 +177,15 @@ def test_save_with_names(tmp_path: Path) -> None:
         72.0,
         -10.0,
         ["Bạn", "Anh"],  # the shared bit, then Jane's own bit about Bob (male)
+    )
+    assert (rel.attraction, rel.satisfaction, rel.sentiments) == (
+        "Rất Hấp Dẫn",
+        None,
+        ["Tổn Thương"],
+    )
+    assert (
+        "    Bob Roe: +72 / -10 [Bạn, Anh] · attraction: Rất Hấp Dẫn · sentiments: Tổn Thương"
+        in (sim_lines(jane))
     )
     bob = next(s for s in load_save(p, make_names()).sims if s.first_name == "Bob")
     assert bob.relationships[0].bits == ["Bạn", "Chị của cậu ấy"]

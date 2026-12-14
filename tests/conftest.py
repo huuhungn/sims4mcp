@@ -93,7 +93,7 @@ def make_save_game_data() -> bytes:
     rel.bidirectional_relationship_data.tracks.add(track_id=16650, value=72.0)
     rel.bidirectional_relationship_data.tracks.add(track_id=16651, value=-10.0)
     rel.bidirectional_relationship_data.bits.extend([0x8001, 0x8002])
-    rel.sim_a_relationship_data.bits.append(0x8003)  # Jane's own view of Bob
+    rel.sim_a_relationship_data.bits.extend([0x8003, 0x8005, 0x8006, 0x8007])  # Jane's own view
     rel.sim_b_relationship_data.bits.append(0x8004)  # Bob's own view of Jane
     return sgd.SerializeToString()
 

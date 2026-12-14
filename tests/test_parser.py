@@ -171,5 +171,10 @@ class TestFindSaves:
         os.utime(older, (1_000_000, 1_000_000))
         assert find_saves(tmp_path)[-1] == newest
 
+    def test_find_saves_uses_env_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+        (tmp_path / "Slot_00000001.save").write_bytes(b"x")
+        monkeypatch.setenv("SIMS4MCP_SAVE_DIR", str(tmp_path))
+        assert [p.name for p in find_saves()] == ["Slot_00000001.save"]
+
     def test_find_saves_defaults_to_documents(self) -> None:
         assert isinstance(find_saves(), list)

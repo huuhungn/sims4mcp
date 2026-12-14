@@ -27,9 +27,7 @@ def refpack_literal(data: bytes) -> bytes:
     return bytes(out)
 
 
-def make_dbpf_v2(
-    resources: list[tuple[int, bytes]], compression: int = COMPRESS_NONE
-) -> bytes:
+def make_dbpf_v2(resources: list[tuple[int, bytes]], compression: int = COMPRESS_NONE) -> bytes:
     """Build a DBPF v2.1 package laid out like the game's: header, data, index."""
     body = bytearray()
     entries = []
@@ -67,7 +65,30 @@ def make_save_game_data() -> bytes:
     )
     sim.attributes.trait_tracker.trait_ids.extend([0x216AE, 0x2386])
     sim.attributes.sim_careers.careers.add(career_uid=0xABC, track_uid=0xDEF, user_display_level=3)
+    sim.attributes.skill_tracker.skills.add(name_hash=0x5001, value=1540.0)
+    sim.attributes.commodity_tracker.commodities.add(
+        name_hash=0x6001, value=10, apply_buff_on_start_up=True
+    )
+    sim.attributes.commodity_tracker.commodities.add(name_hash=0x6002, value=50)  # a motive
+    sim.current_mood = 0x7001
+    sgd.sims.add(
+        sim_id=1002, household_id=2, first_name="Bob", last_name="Roe", age=32, gender=4096
+    )
+    rel = sgd.save_slot.gameplay_data.relationship_service.relationships.add(
+        sim_id_a=1001, sim_id_b=1002
+    )
+    rel.bidirectional_relationship_data.tracks.add(track_id=16650, value=72.0)
+    rel.bidirectional_relationship_data.tracks.add(track_id=16651, value=-10.0)
+    rel.bidirectional_relationship_data.bits.extend([0x8001, 0x8002])
     return sgd.SerializeToString()
+
+
+@pytest.fixture(autouse=True)
+def _no_user_name_index(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Keep tests independent of a name index built on this machine."""
+    monkeypatch.setenv("SIMS4MCP_NAMES", str(tmp_path_factory.mktemp("names") / "none.json"))
 
 
 @pytest.fixture

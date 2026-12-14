@@ -33,12 +33,14 @@ class Career:
     name: str
     level: int = 1
     track: str | None = None
+    title: str | None = None
 
 
 @dataclass
 class Skill:
     name: str
-    level: int = 1
+    level: int | None = 1
+    points: float = 0.0
 
 
 @dataclass
@@ -47,6 +49,7 @@ class Relationship:
     sim_name: str
     friendship: float = 0.0
     romance: float = 0.0
+    bits: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -62,6 +65,7 @@ class Sim:
     age: SimAge | None = None
     gender: SimGender | None = None
     traits: list[str] = field(default_factory=list)
+    likes: list[str] = field(default_factory=list)
     moodlets: list[Moodlet] = field(default_factory=list)
     career: Career | None = None
     skills: list[Skill] = field(default_factory=list)
@@ -70,6 +74,7 @@ class Sim:
     household_id: int | None = None
     is_death: bool = False
     death_type: str | None = None
+    mood: str | None = None
 
 
 @dataclass

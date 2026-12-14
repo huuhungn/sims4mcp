@@ -13,27 +13,40 @@ References (local copies in dev/ref/sims4-modding):
 
 from __future__ import annotations
 
+import os
 import struct
 import zlib
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING, Any, BinaryIO
 
 from sims4mcp.models import (
     Career,
     Household,
     HouseholdFunds,
+    Moodlet,
+    Relationship,
     SaveFile,
     Sim,
     SimAge,
     SimGender,
+    Skill,
 )
 from sims4mcp.protos import FileSerialization_pb2
+
+if TYPE_CHECKING:
+    from sims4mcp.gamedata import GameNames
 
 DBPF_MAGIC = b"DBPF"
 DBPF_HEADER_LEN = 96
 
 # Resource types
 TYPE_SAVE_GAME_DATA = 0x0000000D
+
+# Relationship tracks of the base game, used when no name index is loaded
+FRIENDSHIP_TRACK = 16650
+ROMANCE_TRACK = 16651
 
 # Compression types from the index entry
 COMPRESS_NONE = 0x0000
@@ -146,12 +159,32 @@ class DBPFReader:
 
     def __init__(self, path: Path) -> None:
         self.path = path
-        self._data = path.read_bytes()
+        self._size = path.stat().st_size
         self._entries: list[IndexEntry] = []
+        self._fh: BinaryIO | None = None
         self._parse_header()
 
+    def __enter__(self) -> DBPFReader:
+        """Keep the file open for many reads (opening a file on a network share is slow)."""
+        self._fh = self.path.open("rb")
+        return self
+
+    def __exit__(self, *_exc: object) -> None:
+        if self._fh is not None:
+            self._fh.close()
+            self._fh = None
+
+    def _read(self, offset: int, length: int) -> bytes:
+        # Seek instead of loading the file: game packages are large and may sit on a network share.
+        if self._fh is not None:
+            self._fh.seek(offset)
+            return self._fh.read(length)
+        with self.path.open("rb") as f:
+            f.seek(offset)
+            return f.read(length)
+
     def _parse_header(self) -> None:
-        data = self._data
+        data = self._read(0, DBPF_HEADER_LEN)
         if data[:4] != DBPF_MAGIC:
             raise ValueError(f"Not a DBPF file (magic: {data[:4]!r})")
         if len(data) < DBPF_HEADER_LEN:
@@ -164,15 +197,15 @@ class DBPFReader:
         index_offset = index_short or index_long
         if index_count == 0:
             return
-        if index_offset + index_size > len(data):
+        if index_offset + index_size > self._size:
             raise ValueError("DBPF index lies outside the file")
         try:
-            self._parse_index(index_offset, index_count)
+            self._parse_index(self._read(index_offset, index_size), index_count)
         except struct.error:
             raise ValueError("Truncated DBPF index") from None
 
-    def _parse_index(self, off: int, count: int) -> None:
-        data = self._data
+    def _parse_index(self, data: bytes, count: int) -> None:
+        off = 0
         (flags,) = struct.unpack_from("<I", data, off)
         off += 4
         const: dict[int, int] = {}
@@ -214,15 +247,22 @@ class DBPFReader:
                 return self._decompress_entry(entry)
         return None
 
+    def entries(self, type_id: int) -> list[IndexEntry]:
+        """Index entries of *type_id*, for callers that read resources one at a time."""
+        return [e for e in self._entries if e.type_id == type_id]
+
+    def read(self, entry: IndexEntry) -> bytes:
+        """Read and decompress one resource."""
+        return self._decompress_entry(entry)
+
     def get_resources(self, type_id: int) -> list[bytes]:
         """Return all resources matching *type_id*."""
         return [self._decompress_entry(e) for e in self._entries if e.type_id == type_id]
 
     def _decompress_entry(self, entry: IndexEntry) -> bytes:
-        end = entry.offset + entry.compressed_size
-        if end > len(self._data):
+        if entry.offset + entry.compressed_size > self._size:
             raise ValueError(f"Resource 0x{entry.type_id:08X} lies outside the file")
-        raw = self._data[entry.offset : end]
+        raw = self._read(entry.offset, entry.compressed_size)
         if entry.compression == COMPRESS_NONE:
             out = raw
         elif entry.compression == COMPRESS_ZLIB:
@@ -241,8 +281,9 @@ class DBPFReader:
 class SaveFileParser:
     """Parses a Sims 4 save into structured Python objects."""
 
-    def __init__(self, path: Path) -> None:
+    def __init__(self, path: Path, names: GameNames | None = None) -> None:
         self.path = path
+        self.names = names
         self._dbpf = DBPFReader(path)
 
     def read_save_game_data(self) -> FileSerialization_pb2.SaveGameData:
@@ -267,8 +308,11 @@ class SaveFileParser:
             )
             for hh in sgd.households
         }
+        names_by_id = {sd.sim_id: f"{sd.first_name} {sd.last_name}".strip() for sd in sgd.sims}
+        relationships = _relationships_by_sim(sgd, names_by_id, self.names)
         for sd in sgd.sims:
-            sim = _sim_from_proto(sd)
+            sim = _sim_from_proto(sd, self.names)
+            sim.relationships = relationships.get(sd.sim_id, [])
             hh = households.get(sd.household_id)
             if hh is not None:
                 hh.sims.append(sim)
@@ -281,38 +325,131 @@ class SaveFileParser:
         )
 
 
-def _sim_from_proto(sd: FileSerialization_pb2.SimData) -> Sim:
+def _hex(tuning_id: int) -> str:
+    return f"0x{tuning_id:016X}"
+
+
+def _name(names: GameNames | None, tuning_id: int) -> str:
+    return (names.name(tuning_id) if names else None) or _hex(tuning_id)
+
+
+def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) -> Sim:
     attrs = sd.attributes
-    # Trait and career ids are tuning instance ids; names need the game's tuning files.
-    careers = attrs.sim_careers.careers
-    career = (
-        Career(
-            name=f"0x{careers[0].career_uid:016X}",
-            level=careers[0].user_display_level or careers[0].track_level + 1,
-            track=f"0x{careers[0].track_uid:016X}" if careers[0].track_uid else None,
-        )
-        if careers
-        else None
-    )
     death_type = attrs.death_tracker.death_type
+    traits, likes = _traits(attrs.trait_tracker.trait_ids, names)
     return Sim(
         id=sd.sim_id,
         first_name=sd.first_name,
         last_name=sd.last_name,
         age=AGE_MAP.get(sd.age),
         gender=GENDER_MAP.get(sd.gender),
-        traits=[f"0x{t:016X}" for t in attrs.trait_tracker.trait_ids],
-        career=career,
+        traits=traits,
+        likes=likes,
+        career=_career(attrs.sim_careers.careers, names),
+        skills=_skills(attrs.skill_tracker.skills, names),
+        moodlets=_moodlets(attrs.commodity_tracker.commodities, names),
         money=float(sd.money),
         household_id=sd.household_id or None,
         is_death=bool(death_type),
         death_type=str(death_type) if death_type else None,
+        mood=_name(names, sd.current_mood) if sd.current_mood else None,
     )
+
+
+def _traits(trait_ids: Iterable[int], names: GameNames | None) -> tuple[list[str], list[str]]:
+    """Split trait ids into shown traits and likes; drop hidden ones when names are known."""
+    if names is None:
+        return [_hex(t) for t in trait_ids], []
+    traits: list[str] = []
+    likes: list[str] = []
+    for t in trait_ids:
+        entry = names.entry(t)
+        if entry is None:
+            traits.append(_hex(t))
+        elif entry["kind"] == "preference":
+            likes.append(_name(names, t))
+        elif names.is_visible_trait(entry):
+            traits.append(_name(names, t))
+    return traits, likes
+
+
+def _career(careers: Any, names: GameNames | None) -> Career | None:
+    if not careers:
+        return None
+    c = careers[0]
+    level = c.user_display_level or c.track_level + 1
+    title = None
+    track_entry = names.entry(c.track_uid) if names else None
+    if track_entry and names:
+        levels = track_entry.get("levels") or []
+        if 0 < level <= len(levels):
+            title = names.name(levels[level - 1])
+    return Career(
+        name=_name(names, c.track_uid) if track_entry else _name(names, c.career_uid),
+        level=level,
+        track=_hex(c.track_uid) if c.track_uid else None,
+        title=title,
+    )
+
+
+def _skills(skills: Any, names: GameNames | None) -> list[Skill]:
+    out = []
+    for sk in skills:
+        entry = names.entry(sk.name_hash) if names else None
+        if entry is not None and entry.get("hidden"):
+            continue
+        level = names.skill_level(sk.name_hash, sk.value) if names else None
+        out.append(Skill(name=_name(names, sk.name_hash), level=level, points=sk.value))
+    return out
+
+
+def _moodlets(commodities: Any, names: GameNames | None) -> list[Moodlet]:
+    """Commodities that re-apply a buff on load are the Sim's active moodlets."""
+    out = []
+    for c in commodities:
+        if not c.apply_buff_on_start_up:
+            continue
+        if names is None:
+            out.append(Moodlet(id=c.name_hash, name=_hex(c.name_hash)))
+            continue
+        # Only buffs with a display name show as moodlets; the rest are hidden helpers.
+        buff_id = names.buff_for_commodity(c.name_hash) or c.name_hash
+        entry = names.entry(buff_id)
+        if entry is not None and entry["kind"] == "buff" and names.has_text(buff_id):
+            out.append(Moodlet(id=buff_id, name=_name(names, buff_id)))
+    return out
+
+
+def _relationships_by_sim(
+    sgd: FileSerialization_pb2.SaveGameData, sim_names: dict[int, str], names: GameNames | None
+) -> dict[int, list[Relationship]]:
+    friendship = (names.friendship_track if names else None) or FRIENDSHIP_TRACK
+    romance = (names.romance_track if names else None) or ROMANCE_TRACK
+    out: dict[int, list[Relationship]] = {}
+    for rel in sgd.save_slot.gameplay_data.relationship_service.relationships:
+        data = rel.bidirectional_relationship_data
+        tracks = {t.track_id: t.value for t in data.tracks}
+        bits = [names.name(b) for b in data.bits if names and names.is_visible_bit(b)]
+        for me, other in ((rel.sim_id_a, rel.sim_id_b), (rel.sim_id_b, rel.sim_id_a)):
+            if other not in sim_names:
+                continue
+            out.setdefault(me, []).append(
+                Relationship(
+                    sim_id=other,
+                    sim_name=sim_names[other],
+                    friendship=tracks.get(friendship, 0.0),
+                    romance=tracks.get(romance, 0.0),
+                    bits=[b for b in bits if b],
+                )
+            )
+    return out
 
 
 def find_saves(search_path: Path | None = None) -> list[Path]:
     """Locate Sims 4 save files, oldest first, so callers take the newest with [-1]."""
-    default = Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
+    env = os.environ.get("SIMS4MCP_SAVE_DIR")
+    documents = Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
+    default = Path(env) if env else documents
     root = search_path or default
     if not root.is_dir():
         return []
@@ -320,6 +457,10 @@ def find_saves(search_path: Path | None = None) -> list[Path]:
     return sorted(saves, key=lambda p: p.stat().st_mtime)
 
 
-def load_save(path: str | Path) -> SaveFile:
-    """Parse a single save file and return structured models."""
-    return SaveFileParser(Path(path)).parse()
+def load_save(path: str | Path, names: GameNames | None = None) -> SaveFile:
+    """Parse a single save file; names default to the built index when there is one."""
+    if names is None:
+        from sims4mcp.gamedata import GameNames  # gamedata imports this module
+
+        names = GameNames.load()
+    return SaveFileParser(Path(path), names).parse()

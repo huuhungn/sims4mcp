@@ -49,6 +49,20 @@ def make_names() -> GameNames:
                     "key": 11,
                     "en": "Likes Pink",
                 },
+                str(0x3003): {
+                    "kind": "attraction_preference",
+                    "tuning": "trait_Attraction_RomanceStyles_GiftGiving_TurnOn",
+                    "key": 20,
+                    "trait_type": 22,
+                    "en": "Gift Giving",
+                },
+                str(0x3004): {
+                    "kind": "attraction_preference",
+                    "tuning": "trait_Attraction_Fashion_Preppy_TurnOff",
+                    "key": 21,
+                    "trait_type": 23,
+                    "en": "Preppy",
+                },
                 str(0x3002): {
                     "kind": "preference",
                     "tuning": "trait_SimPreference_Dislikes_Comedy",
@@ -181,6 +195,8 @@ def test_save_with_names(tmp_path: Path) -> None:
     assert jane.career is not None
     assert (jane.career.name, jane.career.level, jane.career.title) == ("Painter", 7, "Artist")
     assert (jane.likes, jane.dislikes) == (["Likes Pink"], ["Dislikes Comedy"])
+    assert (jane.turn_ons, jane.turn_offs) == (["Gift Giving"], ["Preppy"])
+    assert "  Turn-offs: Preppy" in sim_lines(jane)
     assert [(s.name, s.level) for s in jane.skills] == [("Thần Thái", 2)]
     assert jane.mood == "Vui"
     assert jane.moodlets == []  # neither the motive nor the hidden commodity is a moodlet

@@ -71,7 +71,7 @@ def make_save_game_data() -> bytes:
     sim = sgd.sims.add(
         sim_id=1001, household_id=1, first_name="Jane", last_name="Doe", age=32, gender=8192
     )
-    sim.attributes.trait_tracker.trait_ids.extend([0x216AE, 0x2386, 0x3001, 0x3002])
+    sim.attributes.trait_tracker.trait_ids.extend([0x216AE, 0x2386, 0x3001, 0x3002, 0x3003, 0x3004])
     # A school career ahead of the job; on the branch track, display level 7 is branch level 2.
     sim.attributes.sim_careers.careers.add(career_uid=0xA00, track_uid=0xE00, user_display_level=1)
     sim.attributes.sim_careers.careers.add(

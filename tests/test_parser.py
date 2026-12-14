@@ -120,7 +120,7 @@ class TestSaveFileParser:
         assert sim.age == SimAge.ADULT
         assert sim.gender == SimGender.FEMALE
         assert sim.traits[:2] == ["0x00000000000216AE", "0x0000000000002386"]
-        assert len(sim.traits) == 4  # without names, preferences are not told apart from traits
+        assert len(sim.traits) == 6  # without names, preferences are not told apart from traits
         # Without names the school career cannot be told apart, so the first career is shown.
         assert sim.career is not None and sim.career.level == 1
         assert sim.household_id == 1

@@ -19,6 +19,10 @@ def sim_lines(sim: Sim, household: str | None = None) -> list[str]:
         lines.append(f"  Likes:    {', '.join(sim.likes)}")
     if sim.dislikes:
         lines.append(f"  Dislikes: {', '.join(sim.dislikes)}")
+    if sim.turn_ons:
+        lines.append(f"  Turn-ons: {', '.join(sim.turn_ons)}")
+    if sim.turn_offs:
+        lines.append(f"  Turn-offs: {', '.join(sim.turn_offs)}")
     if sim.career:
         c = sim.career
         title = f", {c.title}" if c.title else ""

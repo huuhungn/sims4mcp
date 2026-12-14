@@ -67,7 +67,7 @@ def list_sims(household_name: str = "") -> str:
 
 @server.tool()
 def get_sim(sim_id: int | None = None, sim_name: str = "") -> str:
-    """Details of a Sim by id or name: traits, likes, career, skills, moodlets, relationships."""
+    """A Sim by id or name: traits, likes, turn-ons, career, skills, moodlets, relationships."""
     name = sim_name.strip().lower()
     lines: list[str] = []
     for hh in _get_save().households:

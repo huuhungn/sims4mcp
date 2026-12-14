@@ -36,10 +36,11 @@ with translated string packages, such as the Vietnamese package of the Sims 4 Tr
 sims4mcp build-names "C:/Program Files/EA Games/The Sims 4" path/to/translation.package
 ```
 
-It reads each pack's SimData tuning (traits, likes, careers and level titles, skills and their
-level costs, buffs, moods, relationship bits) and string tables, and writes
+It reads each pack's SimData tuning (traits, likes, Lovestruck turn-ons and turn-offs, careers and
+level titles, skills and their level costs, buffs, moods, relationship bits) and string tables, and writes
 `%LOCALAPPDATA%/sims4mcp/names.json` (`~/.cache/sims4mcp/names.json` elsewhere,
-`SIMS4MCP_NAMES` to override). The index holds names and string keys only, no game files.
+`SIMS4MCP_NAMES` to override). The index holds names and string keys only, no game files. Rebuild it after updating sims4mcp so
+new kinds of names (such as turn-ons) are picked up.
 When it exists, `sims` and the MCP server show names in the translated language, then English,
 then the tuning name, and hide what the game hides (non-personality traits, hidden buffs,
 invisible relationship bits).

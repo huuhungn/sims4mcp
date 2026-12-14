@@ -96,6 +96,19 @@ def make_names() -> GameNames:
                     "visible": False,
                     "vi": "Tổn Thương",
                 },
+                str(0x8008): {
+                    "kind": "relationship_bit",
+                    "tuning": "relBit_RelSat_1_Actor_VeryUnsatisfiedWith_Target",
+                    "key": 18,
+                    "vi": "Rất Không Hài Lòng",
+                },
+                str(0x8009): {
+                    "kind": "relationship_bit",
+                    "tuning": "SentimentBit_Actor_EnamoredBy_Target_ST_opposites",
+                    "key": 19,
+                    "visible": False,
+                    "vi": "Sức hút Trái ngược",
+                },
                 str(0x8003): {
                     "kind": "relationship_bit",
                     "tuning": "family_Target_IsSiblingOf_Actor",
@@ -188,7 +201,13 @@ def test_save_with_names(tmp_path: Path) -> None:
         in (sim_lines(jane))
     )
     bob = next(s for s in load_save(p, make_names()).sims if s.first_name == "Bob")
-    assert bob.relationships[0].bits == ["Bạn", "Chị của cậu ấy"]
+    bob_rel = bob.relationships[0]
+    assert bob_rel.bits == ["Bạn", "Chị của cậu ấy"]
+    assert (bob_rel.attraction, bob_rel.satisfaction, bob_rel.sentiments) == (
+        None,
+        "Rất Không Hài Lòng",
+        ["Sức hút Trái ngược"],
+    )
 
 
 def test_save_without_names_keeps_ids(tmp_path: Path) -> None:

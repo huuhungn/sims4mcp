@@ -453,16 +453,27 @@ def _gendered(text: str, me_female: bool, other_female: bool) -> str:
 
 
 def _add_bits(
-    r: Relationship, bit_ids: list[int], names: GameNames, me_female: bool, other_female: bool
+    r: Relationship,
+    bit_ids: Iterable[int],
+    names: GameNames,
+    me_female: bool,
+    other_female: bool,
+    own: bool,
 ) -> None:
-    """Sort bits into plain bits, attraction, satisfaction and sentiments by tuning name."""
+    """Sort bits into plain bits, attraction, satisfaction and sentiments by tuning name.
+
+    Attraction, satisfaction and sentiments are one Sim's feelings, so they are read only from
+    that Sim's own bits (*own*), never from the shared ones.
+    """
     for b in bit_ids:
         entry = names.entry(b)
-        text = names.name(b) if entry and (entry.get("vi") or entry.get("en")) else None
-        if entry is None or text is None:
+        if entry is None or not names.has_text(b):
             continue
-        text = _gendered(text, me_female, other_female)
+        text = _gendered(names.name(b) or "", me_female, other_female)
         tuning = entry["tuning"].lower()
+        feeling = tuning.startswith(("sentimentbit_", "relbit_attraction_", "relbit_relsat_"))
+        if feeling and not own:
+            continue
         if tuning.startswith("sentimentbit_"):  # tuned invisible, but the game lists sentiments
             if text not in r.sentiments:
                 r.sentiments.append(text)
@@ -505,7 +516,9 @@ def _relationships_by_sim(
                 romance=tracks.get(romance, 0.0),
             )
             if names:
-                _add_bits(r, [*data.bits, *own.bits], names, me in female, other in female)
+                me_f, other_f = me in female, other in female
+                _add_bits(r, data.bits, names, me_f, other_f, own=False)
+                _add_bits(r, own.bits, names, me_f, other_f, own=True)
             out.setdefault(me, []).append(r)
     return out
 

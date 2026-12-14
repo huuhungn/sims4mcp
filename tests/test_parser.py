@@ -108,7 +108,7 @@ class TestSaveFileParser:
         assert sf.name == "test_save"
         assert sf.slot_name == "Test Slot"
         assert sf.active_household_id == 1
-        assert len(sf.households) == 1
+        assert [h.name for h in sf.households] == ["Test Family", "Roe"]
         hh = sf.households[0]
         assert hh.name == "Test Family"
         assert hh.funds is not None and hh.funds.simoleons == 20000

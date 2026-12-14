@@ -3,10 +3,11 @@ from __future__ import annotations
 import struct
 from pathlib import Path
 
+import pytest
 from conftest import make_dbpf_v2, make_save_game_data
 
-from sims4mcp.gamedata import GameNames, stbl_entries, tuning_hash
-from sims4mcp.parser import load_save
+from sims4mcp.gamedata import SIMDATA, STBL, GameNames, build_names, stbl_entries, tuning_hash
+from sims4mcp.parser import COMPRESS_DELETED, load_save
 from sims4mcp.simdata import SimData
 
 
@@ -75,6 +76,18 @@ def make_names() -> GameNames:
                     "visible": False,
                     "en": "Debug (DNT)",
                 },
+                str(0x8003): {
+                    "kind": "relationship_bit",
+                    "tuning": "family_Target_IsSiblingOf_Actor",
+                    "key": 13,
+                    "vi": "{M1.Anh}{F1.Chị}",
+                },
+                str(0x8004): {
+                    "kind": "relationship_bit",
+                    "tuning": "family_Target_IsSiblingOf_Actor_2",
+                    "key": 14,
+                    "vi": "{M1.Anh}{F1.Chị} của {M0.cậu ấy}{F0.cô ấy}",
+                },
                 str(0x8001): {
                     "kind": "relationship_bit",
                     "tuning": "bit_Friend",
@@ -135,8 +148,10 @@ def test_save_with_names(tmp_path: Path) -> None:
         "Bob Roe",
         72.0,
         -10.0,
-        ["Bạn"],
+        ["Bạn", "Anh"],  # the shared bit, then Jane's own bit about Bob (male)
     )
+    bob = next(s for s in load_save(p, make_names()).sims if s.first_name == "Bob")
+    assert bob.relationships[0].bits == ["Bạn", "Chị của cậu ấy"]
 
 
 def test_save_without_names_keeps_ids(tmp_path: Path) -> None:
@@ -214,3 +229,42 @@ def test_simdata_row_and_vector() -> None:
     row = sd.row(head)
     assert row["display_name"] == 0xABCD and row["trait_type"] == 0
     assert sd.vector(row["levels"]) == [7, 9]
+
+
+def test_build_names_from_game_folder(tmp_path: Path) -> None:
+    game = tmp_path / "game"
+    sim_dir = game / "Data" / "Simulation"
+    sim_dir.mkdir(parents=True)
+    # Base game: trait_Cheerful (display_name key 0xABCD) twice; the EP01 delta deletes one.
+    (sim_dir / "SimulationFullBuild0.package").write_bytes(
+        make_dbpf_v2([(SIMDATA, make_simdata(), 0x216AE), (SIMDATA, make_simdata(), 0x5555)])
+    )
+    (game / "EP01").mkdir()
+    (game / "Delta" / "EP01").mkdir(parents=True)
+    (game / "Delta" / "EP01" / "SimulationDeltaBuild0.package").write_bytes(
+        make_dbpf_v2([(SIMDATA, b"", 0x5555)], COMPRESS_DELETED)
+    )
+    (game / "Data" / "Client").mkdir()
+    (game / "Data" / "Client" / "Strings_ENG_US.package").write_bytes(
+        make_dbpf_v2([(STBL, make_stbl([(0xABCD, "Cheerful"), (0x1234, "Unused")]))])
+    )
+    vi = tmp_path / "vi.package"
+    vi.write_bytes(make_dbpf_v2([(STBL, make_stbl([(0xABCD, "Vui Vẻ")]))]))
+    out = tmp_path / "names.json"
+    messages: list[str] = []
+
+    assert build_names(game, [vi], out, messages.append) == out
+    names = GameNames.load(out)
+    assert names is not None
+    entry = names.entry(0x216AE)
+    assert entry is not None
+    assert (entry["kind"], entry["tuning"], entry["en"]) == ("trait", "trait_Cheerful", "Cheerful")
+    assert names.name(0x216AE) == "Vui Vẻ"
+    assert names.entry(0x5555) is None  # removed by the delta package
+    assert "Unused" not in out.read_text(encoding="utf-8")  # only strings the index needs
+    assert messages[-2:] == ["English strings: 1/1", "Translated strings: 1/1"]
+
+
+def test_build_names_needs_simulation_packages(tmp_path: Path) -> None:
+    with pytest.raises(FileNotFoundError):
+        build_names(tmp_path, out=tmp_path / "names.json")

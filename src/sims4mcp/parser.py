@@ -311,12 +311,13 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData) -> Sim:
 
 
 def find_saves(search_path: Path | None = None) -> list[Path]:
-    """Locate Sims 4 save files in the standard user directory."""
+    """Locate Sims 4 save files, oldest first, so callers take the newest with [-1]."""
     default = Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
     root = search_path or default
     if not root.is_dir():
         return []
-    return sorted(p for p in root.iterdir() if p.suffix == ".save" or ".save." in p.name)
+    saves = [p for p in root.iterdir() if p.suffix == ".save" or ".save." in p.name]
+    return sorted(saves, key=lambda p: p.stat().st_mtime)
 
 
 def load_save(path: str | Path) -> SaveFile:

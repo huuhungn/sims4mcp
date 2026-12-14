@@ -163,5 +163,13 @@ class TestFindSaves:
         result = find_saves(tmp_path)
         assert len(result) == 2
 
+    def test_find_saves_newest_last(self, tmp_path: Path) -> None:
+        newest = tmp_path / "Slot_00000001.save"
+        older = tmp_path / "Slot_00000009.save.ver2"
+        newest.write_bytes(b"x")
+        older.write_bytes(b"x")
+        os.utime(older, (1_000_000, 1_000_000))
+        assert find_saves(tmp_path)[-1] == newest
+
     def test_find_saves_defaults_to_documents(self) -> None:
         assert isinstance(find_saves(), list)

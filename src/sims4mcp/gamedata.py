@@ -29,6 +29,7 @@ PACK_DIR = re.compile(r"^(EP|GP|SP|FP)\d+$", re.IGNORECASE)
 KINDS = {
     "Trait": ("trait", "display_name"),
     "Preference": ("preference", "display_name"),
+    "AttractionPreference": ("attraction_preference", "display_name"),  # Lovestruck turn-ons/offs
     "TunableCareerTrack": ("career_track", "career_name"),
     "CareerLevel": ("career_level", "title"),
     "Skill": ("skill", "stat_name"),

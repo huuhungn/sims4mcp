@@ -338,16 +338,18 @@ def _name(names: GameNames | None, tuning_id: int) -> str:
 def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) -> Sim:
     attrs = sd.attributes
     death_type = attrs.death_tracker.death_type
-    traits, likes, dislikes = _traits(attrs.trait_tracker.trait_ids, names)
+    groups = _traits(attrs.trait_tracker.trait_ids, names)
     return Sim(
         id=sd.sim_id,
         first_name=sd.first_name,
         last_name=sd.last_name,
         age=AGE_MAP.get(sd.age),
         gender=GENDER_MAP.get(sd.gender),
-        traits=traits,
-        likes=likes,
-        dislikes=dislikes,
+        traits=groups["traits"],
+        likes=groups["likes"],
+        dislikes=groups["dislikes"],
+        turn_ons=groups["turn_ons"],
+        turn_offs=groups["turn_offs"],
         career=_career(attrs.sim_careers.careers, names),
         skills=_skills(attrs.skill_tracker.skills, names),
         moodlets=_moodlets(attrs.commodity_tracker.commodities, names),
@@ -359,26 +361,30 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
     )
 
 
-def _traits(
-    trait_ids: Iterable[int], names: GameNames | None
-) -> tuple[list[str], list[str], list[str]]:
-    """Split trait ids into shown traits, likes and dislikes; drop hidden ones when named."""
-    if names is None:
-        return [_hex(t) for t in trait_ids], [], []
-    traits: list[str] = []
-    likes: list[str] = []
-    dislikes: list[str] = []
+def _traits(trait_ids: Iterable[int], names: GameNames | None) -> dict[str, list[str]]:
+    """Split trait ids into the Sim fields traits, likes, dislikes, turn_ons and turn_offs.
+
+    Hidden traits are dropped when names are known; without names every id stays a trait.
+    """
+    groups: dict[str, list[str]] = {
+        k: [] for k in ("traits", "likes", "dislikes", "turn_ons", "turn_offs")
+    }
     for t in trait_ids:
-        entry = names.entry(t)
+        entry = names.entry(t) if names else None
         if entry is None:
-            traits.append(_hex(t))
+            groups["traits"].append(_hex(t))
         elif entry["kind"] == "preference":
             # The game tunes dislikes as preferences named trait_SimPreference_Dislikes_*.
-            target = dislikes if "_Dislikes_" in entry["tuning"] else likes
-            target.append(_name(names, t))
-        elif names.is_visible_trait(entry):
-            traits.append(_name(names, t))
-    return traits, likes, dislikes
+            groups["dislikes" if "_Dislikes_" in entry["tuning"] else "likes"].append(
+                _name(names, t)
+            )
+        elif entry["kind"] == "attraction_preference":
+            # Lovestruck attraction traits are named trait_Attraction_*_TurnOn / _TurnOff.
+            key = "turn_offs" if entry["tuning"].endswith("_TurnOff") else "turn_ons"
+            groups[key].append(_name(names, t))
+        elif names and names.is_visible_trait(entry):
+            groups["traits"].append(_name(names, t))
+    return groups
 
 
 def _career(careers: Any, names: GameNames | None) -> Career | None:

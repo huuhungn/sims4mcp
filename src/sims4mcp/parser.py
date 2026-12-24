@@ -20,7 +20,10 @@ import zlib
 from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
+from stat import S_ISREG
 from typing import TYPE_CHECKING, Any, BinaryIO
+
+from google.protobuf.message import DecodeError
 
 from sims4mcp.models import (
     Career,
@@ -267,7 +270,10 @@ class DBPFReader:
         if entry.compression == COMPRESS_NONE:
             out = raw
         elif entry.compression == COMPRESS_ZLIB:
-            out = zlib.decompressobj().decompress(raw, entry.size + 1)
+            try:
+                out = zlib.decompressobj().decompress(raw, entry.size + 1)
+            except zlib.error as exc:
+                raise ValueError(f"Resource 0x{entry.type_id:08X}: {exc}") from None
         elif entry.compression == COMPRESS_INTERNAL:
             out = refpack_decompress(raw)
         else:
@@ -293,7 +299,10 @@ class SaveFileParser:
         if len(blobs) != 1:
             raise ValueError(f"Expected one SaveGameData resource, found {len(blobs)}")
         message = FileSerialization_pb2.SaveGameData()
-        message.ParseFromString(blobs[0])
+        try:
+            message.ParseFromString(blobs[0])
+        except DecodeError as exc:
+            raise ValueError(f"Damaged SaveGameData: {exc}") from None
         return message
 
     def parse(self) -> SaveFile:
@@ -529,16 +538,35 @@ def _relationships_by_sim(
     return out
 
 
+# "Slot_00000002.save" and its backups "Slot_00000002.save.ver0"; not a "x.save.tmp".
+_SAVE_NAME = re.compile(r"\.save(\.ver\d+)?$", re.IGNORECASE)
+
+
+def default_save_dir() -> Path:
+    """SIMS4MCP_SAVE_DIR, else the game's own save folder."""
+    env = os.environ.get("SIMS4MCP_SAVE_DIR")
+    if env:
+        return Path(env)
+    return Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
+
+
 def find_saves(search_path: Path | None = None) -> list[Path]:
     """Locate Sims 4 save files, oldest first, so callers take the newest with [-1]."""
-    env = os.environ.get("SIMS4MCP_SAVE_DIR")
-    documents = Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
-    default = Path(env) if env else documents
-    root = search_path or default
-    if not root.is_dir():
+    root = search_path or default_save_dir()
+    found = []
+    try:
+        for p in root.iterdir():
+            if not _SAVE_NAME.search(p.name):
+                continue
+            try:
+                info = p.stat()
+            except OSError:  # the game renames its backups while it saves
+                continue
+            if S_ISREG(info.st_mode):
+                found.append((info.st_mtime, p))
+    except OSError:  # no such folder, or it cannot be listed
         return []
-    saves = [p for p in root.iterdir() if p.suffix == ".save" or ".save." in p.name]
-    return sorted(saves, key=lambda p: p.stat().st_mtime)
+    return [p for _, p in sorted(found, key=lambda item: item[0])]
 
 
 def load_save(path: str | Path, names: GameNames | None = None) -> SaveFile:

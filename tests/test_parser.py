@@ -180,3 +180,19 @@ class TestFindSaves:
 
     def test_find_saves_defaults_to_documents(self) -> None:
         assert isinstance(find_saves(), list)
+
+def test_find_saves_skips_what_is_not_a_readable_save(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for name in ("a.save", "a.save.ver0", "a.save.tmp", "gone.save"):
+        (tmp_path / name).write_bytes(b"x")
+    (tmp_path / "folder.save").mkdir()
+    real = Path.stat
+
+    def stat(self: Path, **kwargs: bool) -> os.stat_result:
+        if self.name == "gone.save":  # renamed between the listing and the look at it
+            raise FileNotFoundError(self)
+        return real(self, **kwargs)
+
+    monkeypatch.setattr(Path, "stat", stat)
+    assert sorted(p.name for p in find_saves(tmp_path)) == ["a.save", "a.save.ver0"]

@@ -51,7 +51,10 @@ invisible relationship bits).
 python -m sims4mcp.mcp_server   # stdio; needs mcp>=2.3
 ```
 
-Exposes tools: `list_households`, `list_sims`, `get_sim`, `load_save`. Example client config:
+Exposes tools: `list_households`, `list_sims`, `get_sim`, `load_save`. They read the most recently
+written save, and read it again when the game saves; `load_save` with a path (or a file name in the
+save folder) stays on that file until `load_save` is called without one. When a new save cannot be read yet, they
+answer from the copy read before and say so. Example client config:
 
 ```json
 {"mcpServers": {"sims4mcp": {"command": "path/to/.venv/Scripts/python.exe",

@@ -114,6 +114,19 @@ def test_a_locked_save_is_explained_and_the_earlier_copy_still_answers(
     out = call("list_households", {})
     assert "Note: answering from a.save as read earlier. Cannot read" in out
     assert "Test Family" in out
+    # A miss may be due to the old copy, so it carries the note as well.
+    assert "Note: answering from a.save" in error("get_sim", {"sim_name": "clone"})
+    assert "Note: answering from a.save" in error("list_sims", {"household_name": "nope"})
+
+
+def test_a_lost_network_share_is_explained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    write_save(tmp_path / "a.save", "A", 1000)
+
+    def gone(_path: Path) -> bool:  # what Python 3.11 to 3.13 does
+        raise OSError(22, "The specified network name is no longer available")
+
+    monkeypatch.setattr(Path, "is_dir", gone)
+    assert "no longer available" in error("load_save", {"path": "a.save"})
 
 
 def test_a_choice_wins_over_a_newest_save_being_read(
@@ -175,6 +188,9 @@ def test_many_matches_are_listed_with_ids_only(tmp_path: Path) -> None:
     assert "[433154325468840003] Clone" in out
     assert "Household:" not in out
     # As a JSON number this id would reach the server rounded; the schema takes a string.
+    tools = asyncio.run(mcp_server.server.list_tools())
+    schema = next(t for t in tools if t.name == "get_sim").input_schema
+    assert {"type": "string"} in schema["properties"]["sim_id"]["anyOf"]
     one = call("get_sim", {"sim_id": "433154325468840003", "sim_name": "clone"})
     assert "[433154325468840003]" in one and "Household: Roe" in one and "match" not in one
     assert "Jane Doe" in call("get_sim", {"sim_id": None, "sim_name": "jane"})

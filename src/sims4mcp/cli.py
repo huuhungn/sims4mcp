@@ -90,7 +90,8 @@ def sims(
             click.echo("")
 
     if not found and sim_id is not None:
-        raise click.ClickException(f"Sim with ID {sim_id} not found.")
+        named = f" and a name containing {sim_name!r}" if sim_name else ""
+        raise click.ClickException(f"Sim with ID {sim_id}{named} not found.")
     if not found and sim_name:
         raise click.ClickException(f"No Sim's name contains {sim_name!r}.")
 

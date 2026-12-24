@@ -6,10 +6,12 @@ import sys
 from pathlib import Path
 from unittest.mock import patch
 
+import pytest
 from click.testing import CliRunner
 from conftest import make_dbpf_v2
 
 from sims4mcp.cli import cli
+from sims4mcp.gamedata import STBL
 from sims4mcp.models import Career, Household, HouseholdFunds, SaveFile, Sim, SimAge
 from sims4mcp.protos import FileSerialization_pb2
 
@@ -76,6 +78,12 @@ class TestSimsCommand:
         assert result.exit_code == 1
         assert "'nobody'" in result.output
 
+    def test_sims_not_found_names_both_filters(self) -> None:
+        with patch("sims4mcp.cli._resolve_save", return_value=_make_mock_save()):
+            result = CliRunner().invoke(cli, ["sims", "--sim-id", "1", "--name", "bob"])
+        assert result.exit_code == 1
+        assert "ID 1 and a name containing 'bob' not found" in result.output
+
 
 class TestFailures:
     def test_unreadable_save_has_a_message_not_a_traceback(self, tmp_path: Path) -> None:
@@ -89,6 +97,21 @@ class TestFailures:
         result = CliRunner().invoke(cli, ["build-names", str(tmp_path)])
         assert result.exit_code == 1
         assert "Error: No Simulation" in result.output
+
+    @pytest.mark.parametrize("content", [b"junk", make_dbpf_v2([(STBL, b"STBL\x05\x00")])])
+    def test_build_names_names_the_damaged_translation(
+        self, tmp_path: Path, content: bytes
+    ) -> None:
+        simulation = tmp_path / "Data" / "Simulation" / "SimulationFullBuild0.package"
+        simulation.parent.mkdir(parents=True)
+        simulation.write_bytes(make_dbpf_v2([]))
+        bad = tmp_path / "bad.package"
+        bad.write_bytes(content)
+        out = tmp_path / "names.json"
+        result = CliRunner().invoke(cli, ["build-names", str(tmp_path), str(bad), "-o", str(out)])
+        assert result.exit_code == 1
+        assert "Error: Cannot read" in result.output and "bad.package" in result.output
+        assert not out.exists()
 
     def test_piped_output_holds_any_name(self, tmp_path: Path) -> None:
         sgd = FileSerialization_pb2.SaveGameData()

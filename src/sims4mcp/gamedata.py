@@ -110,11 +110,14 @@ def stbl_entries(data: bytes) -> Iterable[tuple[int, str]]:
 def _read_strings(packages: Iterable[Path], wanted: set[int]) -> dict[int, str]:
     out: dict[int, str] = {}
     for path in packages:
-        with DBPFReader(path) as reader:
-            for entry in reader.entries(STBL):
-                for key, text in stbl_entries(reader.read(entry)):
-                    if key in wanted and text:
-                        out[key] = text
+        try:
+            with DBPFReader(path) as reader:
+                for entry in reader.entries(STBL):
+                    for key, text in stbl_entries(reader.read(entry)):
+                        if key in wanted and text:
+                            out[key] = text
+        except (ValueError, struct.error) as exc:
+            raise ValueError(f"Cannot read {path}: {exc}") from exc
     return out
 
 

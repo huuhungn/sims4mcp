@@ -229,7 +229,7 @@ class GameNames:
             return None
         try:
             return cls(json.loads(target.read_text(encoding="utf-8")))
-        except (OSError, ValueError, KeyError, TypeError) as exc:
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"sims4mcp: ignoring name index {target}: {exc}", file=sys.stderr)
             return None
 

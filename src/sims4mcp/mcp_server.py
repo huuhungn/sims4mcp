@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import threading
 from pathlib import Path
 
 from mcp.server.mcpserver import MCPServer
@@ -17,13 +18,21 @@ server = MCPServer("sims4mcp")
 _current_save: SaveFile | None = None
 _loaded_at: tuple[int, int] | None = None  # the loaded file's (mtime_ns, size)
 _follow_newest = True  # no path was asked for: move on when the game writes a newer save
+_lock = threading.Lock()  # the SDK runs tools in threads; the three values above change together
+
+
+def _stamp(path: Path) -> tuple[int, int]:
+    stat = path.stat()
+    return stat.st_mtime_ns, stat.st_size
 
 
 def _open(path: Path) -> SaveFile:
+    """Read *path* and make it the current save. The SDK shows the model ToolError messages only."""
     global _current_save, _loaded_at
+    if path.is_dir():
+        raise ToolError(f"{path} is a folder; give the path of a .save file.")
     try:
-        stat = path.stat()
-        # The SDK shows the model only ToolError messages; anything else reads as a bare failure.
+        stamp = _stamp(path)  # before reading: a change meanwhile is noticed on the next call
         save = load_save(path)
     except FileNotFoundError:
         names = ", ".join(p.name for p in reversed(find_saves(path.parent)))
@@ -36,7 +45,9 @@ def _open(path: Path) -> SaveFile:
         ) from exc
     except ValueError as exc:
         raise ToolError(f"{path} is not a readable Sims 4 save: {exc}") from exc
-    _current_save, _loaded_at = save, (stat.st_mtime_ns, stat.st_size)
+    if not save.households:
+        raise ToolError(f"{path} holds no households; the game may still be writing it.")
+    _current_save, _loaded_at = save, stamp
     return save
 
 
@@ -50,38 +61,46 @@ def _newest() -> Path:
     return saves[-1]
 
 
-def _get_save() -> SaveFile:
-    """The current save, read again when the file changed (or a newer one appeared)."""
-    path = _newest() if _follow_newest or _current_save is None else _current_save.path
-    if _current_save is not None and _current_save.path == path:
+def _get_save() -> tuple[SaveFile, str]:
+    """The current save, read again when the file changed or a newer one appeared, and a note.
+
+    When that reading fails (the game holds the file, or is writing it), the copy read earlier
+    still answers and the note says so; otherwise the note is empty.
+    """
+    with _lock:
+        current = _current_save
         try:
-            stat = path.stat()
-        except OSError:
-            return _current_save  # deleted or unreachable: keep answering from what was read
-        if _loaded_at == (stat.st_mtime_ns, stat.st_size):
-            return _current_save
-    return _open(path)
+            path = _newest() if _follow_newest or current is None else current.path
+            if current is not None and current.path == path:
+                try:
+                    if _stamp(path) == _loaded_at:
+                        return current, ""
+                except OSError:
+                    pass  # _open reports why
+            return _open(path), ""
+        except ToolError as exc:
+            if current is None:
+                raise
+            return current, f"Note: answering from {current.path.name} as read earlier. {exc}\n"
 
 
 @server.tool(name="load_save")
 def load_save_tool(path: str = "") -> str:
-    """Choose the save the other tools read, and report its name and number of Sims.
+    """Choose the save the other tools read, and report its file, slot name and number of Sims.
 
     path: full path of a .save file (or a .save.ver0 backup), or just its file name inside the
     default save folder. Leave it empty for the most recently written save. The other tools load
     that newest save by themselves, so call this only to pick another one.
     """
     global _follow_newest
-    if path.strip():
-        target = Path(path.strip()).expanduser()
-        if not target.is_absolute() and not target.exists():
-            target = default_save_dir() / target
-        save = _open(target)
-        _follow_newest = False
-    else:
-        save = _open(_newest())
-        _follow_newest = True
-    return f"Loaded: {save.name} ({save.slot_name}), {len(save.sims)} Sims"
+    with _lock:
+        if path.strip():
+            save = _open(default_save_dir() / path.strip())  # an absolute path replaces the folder
+            _follow_newest = False
+        else:
+            save = _open(_newest())
+            _follow_newest = True
+    return f"Loaded: {save.name} ({save.slot_name}), {len(save.sims)} Sims, from {save.path}"
 
 
 @server.tool()
@@ -90,7 +109,7 @@ def list_households() -> str:
 
     Played households are marked (player); the one being played in this save is marked (active).
     """
-    save = _get_save()
+    save, note = _get_save()
     lines = []
     for hh in save.households:
         sims_list = ", ".join(f"{s.first_name} {s.last_name}" for s in hh.sims)
@@ -98,7 +117,7 @@ def list_households() -> str:
         player = " (player)" if hh.is_player else ""
         active = " (active)" if hh.id == save.active_household_id else ""
         lines.append(f"  {hh.name}{funds}{player}{active} — {sims_list}")
-    return "\n".join(lines) or "The save has no households."
+    return note + "\n".join(lines)
 
 
 def _brief(sim: Sim, household: Household) -> str:
@@ -110,44 +129,47 @@ def _brief(sim: Sim, household: Household) -> str:
 def list_sims(household_name: str = "") -> str:
     """List Sims as "[id] name (age) — household"; pass an id to get_sim for the details.
 
-    household_name: part of a household's name, any case. Leave it empty for every Sim in the
-    save, which can be hundreds of lines.
+    household_name: part of a household's name, any case. Leave it empty for the Sims of all
+    households, which can be hundreds of lines.
     """
     wanted = household_name.strip().lower()
-    households = [hh for hh in _get_save().households if wanted in hh.name.lower()]
+    save, note = _get_save()
+    households = [hh for hh in save.households if wanted in hh.name.lower()]
     if wanted and not households:
         raise ToolError(
             f"No household name contains {household_name.strip()!r}. "
             "Call list_households for the names."
         )
-    return "\n".join(_brief(s, hh) for hh in households for s in hh.sims) or "No Sims found."
+    lines = [_brief(sim, hh) for hh in households for sim in hh.sims]
+    return note + ("\n".join(lines) or "No Sims found.")
 
 
 @server.tool()
-def get_sim(sim_id: str | int = "", sim_name: str = "") -> str:
+def get_sim(sim_id: str | int | None = None, sim_name: str = "") -> str:
     """Describe a Sim: age, mood, traits, likes, career, skills, moodlets, relationships.
 
-    Give one of the two. sim_id: the id from list_sims, as a string (ids are too long for a JSON
-    number in many clients). sim_name: part of the full name, any case; when it matches more than
-    a few Sims, they are listed with their ids instead.
+    Give one of the two; sim_id wins. sim_id: the id from list_sims, as a string (ids are too long
+    for a JSON number in many clients). sim_name: part of the full name, any case; when it matches
+    more than a few Sims, they are listed with their ids instead.
     """
-    wanted, name = str(sim_id).strip(), sim_name.strip().lower()
+    wanted, name = str(sim_id if sim_id is not None else "").strip(), sim_name.strip().lower()
     if not wanted and not name:
         raise ToolError("Give sim_id (from list_sims) or sim_name.")
-    matches = [
-        (sim, hh)
-        for hh in _get_save().households
-        for sim in hh.sims
-        if (wanted and str(sim.id) == wanted)
-        or (name and name in f"{sim.first_name} {sim.last_name}".lower())
-    ]
+
+    def matches_query(sim: Sim) -> bool:
+        if wanted:
+            return str(sim.id) == wanted
+        return name in f"{sim.first_name} {sim.last_name}".lower()
+
+    save, note = _get_save()
+    matches = [(sim, hh) for hh in save.households for sim in hh.sims if matches_query(sim)]
     if not matches:
         asked = f"id {wanted}" if wanted else f"a name containing {sim_name.strip()!r}"
         raise ToolError(f"No Sim with {asked}. Call list_sims for names and ids.")
     if len(matches) > MAX_DETAILED_SIMS:
         listed = "\n".join(_brief(sim, hh) for sim, hh in matches)
-        return f"{len(matches)} Sims match; call get_sim with one id:\n{listed}"
-    return "\n\n".join("\n".join(sim_lines(sim, hh.name)) for sim, hh in matches)
+        return f"{note}{len(matches)} Sims match; call get_sim with one id:\n{listed}"
+    return note + "\n\n".join("\n".join(sim_lines(sim, hh.name)) for sim, hh in matches)
 
 
 def main() -> None:

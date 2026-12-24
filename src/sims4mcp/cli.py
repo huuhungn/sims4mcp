@@ -1,7 +1,8 @@
 from __future__ import annotations
 
+import io
+import sys
 from pathlib import Path
-from typing import Optional
 
 import click
 
@@ -11,20 +12,26 @@ from sims4mcp.parser import find_saves, load_save
 from sims4mcp.report import sim_lines
 
 
-def _resolve_save(path: Optional[str], save_dir: Optional[str]) -> SaveFile:
+def _resolve_save(path: str | None, save_dir: str | None) -> SaveFile:
     if path:
-        return load_save(Path(path))
-    saves = find_saves(Path(save_dir) if save_dir else None)
-    if not saves:
-        raise click.UsageError(
-            "No save files found. Provide a SAVE path or use --dir."
-        )
-    return load_save(saves[-1])
+        target = Path(path)
+    else:
+        saves = find_saves(Path(save_dir) if save_dir else None)
+        if not saves:
+            raise click.UsageError("No save files found. Provide a SAVE path or use --dir.")
+        target = saves[-1]
+    try:
+        return load_save(target)
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(f"Cannot read {target}: {exc}") from exc
 
 
 @click.group()
 def cli() -> None:
     """sims4mcp — inspect The Sims 4 save files from the command line."""
+    # Windows encodes piped output in the ANSI code page, which fails on Vietnamese names.
+    if isinstance(sys.stdout, io.TextIOWrapper) and not sys.stdout.isatty():
+        sys.stdout.reconfigure(encoding="utf-8")
 
 
 @cli.command()
@@ -36,7 +43,7 @@ def cli() -> None:
     type=click.Path(exists=True, file_okay=False),
     help="Search for save files in DIR instead of the default Sims 4 directory.",
 )
-def info(path: Optional[str], save_dir: Optional[str]) -> None:
+def info(path: str | None, save_dir: str | None) -> None:
     """Show a high-level overview of a save file."""
     sf = _resolve_save(path, save_dir)
     click.echo(f"Save:         {sf.name}")
@@ -65,9 +72,9 @@ def info(path: Optional[str], save_dir: Optional[str]) -> None:
     help="Search for save files in DIR.",
 )
 def sims(
-    path: Optional[str], sim_id: Optional[int], sim_name: Optional[str], save_dir: Optional[str]
+    path: str | None, sim_id: int | None, sim_name: str | None, save_dir: str | None
 ) -> None:
-    """List all Sims in a save, or a single Sim with --sim-id."""
+    """List all Sims in a save, or only those matching --sim-id or --name."""
     sf = _resolve_save(path, save_dir)
 
     found = False
@@ -82,9 +89,11 @@ def sims(
                 click.echo(line)
             click.echo("")
 
-    if not found:
-        msg = f"Sim with ID {sim_id} not found." if sim_id else ""
-        click.echo(msg)
+    if not found and sim_id is not None:
+        named = f" and a name containing {sim_name!r}" if sim_name else ""
+        raise click.ClickException(f"Sim with ID {sim_id}{named} not found.")
+    if not found and sim_name:
+        raise click.ClickException(f"No Sim's name contains {sim_name!r}.")
 
 
 @cli.command()
@@ -96,7 +105,7 @@ def sims(
     type=click.Path(exists=True, file_okay=False),
     help="Search for save files in DIR.",
 )
-def households(path: Optional[str], save_dir: Optional[str]) -> None:
+def households(path: str | None, save_dir: str | None) -> None:
     """List all households in a save file."""
     sf = _resolve_save(path, save_dir)
 
@@ -113,12 +122,15 @@ def households(path: Optional[str], save_dir: Optional[str]) -> None:
 @click.option("-o", "--out", type=click.Path(dir_okay=False), help="Index file to write.")
 def build_names_cmd(game_dir: str, translations: tuple[str, ...], out: str | None) -> None:
     """Build the name index from GAME_DIR plus translated string packages (e.g. the hub's)."""
-    target = build_names(
-        Path(game_dir),
-        [Path(t) for t in translations],
-        Path(out) if out else default_names_path(),
-        progress=click.echo,
-    )
+    try:
+        target = build_names(
+            Path(game_dir),
+            [Path(t) for t in translations],
+            Path(out) if out else default_names_path(),
+            progress=click.echo,
+        )
+    except (OSError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
     click.echo(f"Wrote {target}")
 
 

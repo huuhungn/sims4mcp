@@ -29,9 +29,9 @@ def _stamp(path: Path) -> tuple[int, int]:
 def _open(path: Path) -> SaveFile:
     """Read *path* and make it the current save. The SDK shows the model ToolError messages only."""
     global _current_save, _loaded_at
-    if path.is_dir():
-        raise ToolError(f"{path} is a folder; give the path of a .save file.")
     try:
+        if path.is_dir():  # up to Python 3.13 this raises when a network share is gone
+            raise ToolError(f"{path} is a folder; give the path of a .save file.")
         stamp = _stamp(path)  # before reading: a change meanwhile is noticed on the next call
         save = load_save(path)
     except FileNotFoundError:
@@ -137,7 +137,7 @@ def list_sims(household_name: str = "") -> str:
     households = [hh for hh in save.households if wanted in hh.name.lower()]
     if wanted and not households:
         raise ToolError(
-            f"No household name contains {household_name.strip()!r}. "
+            f"{note}No household name contains {household_name.strip()!r}. "
             "Call list_households for the names."
         )
     lines = [_brief(sim, hh) for hh in households for sim in hh.sims]
@@ -165,7 +165,7 @@ def get_sim(sim_id: str | int | None = None, sim_name: str = "") -> str:
     matches = [(sim, hh) for hh in save.households for sim in hh.sims if matches_query(sim)]
     if not matches:
         asked = f"id {wanted}" if wanted else f"a name containing {sim_name.strip()!r}"
-        raise ToolError(f"No Sim with {asked}. Call list_sims for names and ids.")
+        raise ToolError(f"{note}No Sim with {asked}. Call list_sims for names and ids.")
     if len(matches) > MAX_DETAILED_SIMS:
         listed = "\n".join(_brief(sim, hh) for sim, hh in matches)
         return f"{note}{len(matches)} Sims match; call get_sim with one id:\n{listed}"

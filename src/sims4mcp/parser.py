@@ -22,6 +22,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, BinaryIO
 
+from google.protobuf.message import DecodeError
+
 from sims4mcp.models import (
     Career,
     Household,
@@ -267,7 +269,10 @@ class DBPFReader:
         if entry.compression == COMPRESS_NONE:
             out = raw
         elif entry.compression == COMPRESS_ZLIB:
-            out = zlib.decompressobj().decompress(raw, entry.size + 1)
+            try:
+                out = zlib.decompressobj().decompress(raw, entry.size + 1)
+            except zlib.error as exc:
+                raise ValueError(f"Resource 0x{entry.type_id:08X}: {exc}") from None
         elif entry.compression == COMPRESS_INTERNAL:
             out = refpack_decompress(raw)
         else:
@@ -293,7 +298,10 @@ class SaveFileParser:
         if len(blobs) != 1:
             raise ValueError(f"Expected one SaveGameData resource, found {len(blobs)}")
         message = FileSerialization_pb2.SaveGameData()
-        message.ParseFromString(blobs[0])
+        try:
+            message.ParseFromString(blobs[0])
+        except DecodeError as exc:
+            raise ValueError(f"Damaged SaveGameData: {exc}") from None
         return message
 
     def parse(self) -> SaveFile:
@@ -529,12 +537,17 @@ def _relationships_by_sim(
     return out
 
 
+def default_save_dir() -> Path:
+    """SIMS4MCP_SAVE_DIR, else the game's own save folder."""
+    env = os.environ.get("SIMS4MCP_SAVE_DIR")
+    if env:
+        return Path(env)
+    return Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
+
+
 def find_saves(search_path: Path | None = None) -> list[Path]:
     """Locate Sims 4 save files, oldest first, so callers take the newest with [-1]."""
-    env = os.environ.get("SIMS4MCP_SAVE_DIR")
-    documents = Path.home() / "Documents" / "Electronic Arts" / "The Sims 4" / "saves"
-    default = Path(env) if env else documents
-    root = search_path or default
+    root = search_path or default_save_dir()
     if not root.is_dir():
         return []
     saves = [p for p in root.iterdir() if p.suffix == ".save" or ".save." in p.name]

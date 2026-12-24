@@ -1,12 +1,17 @@
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
 from pathlib import Path
 from unittest.mock import patch
 
 from click.testing import CliRunner
+from conftest import make_dbpf_v2
 
 from sims4mcp.cli import cli
-from sims4mcp.models import SaveFile, Household, Sim, SimAge, HouseholdFunds, Career
+from sims4mcp.models import Career, Household, HouseholdFunds, SaveFile, Sim, SimAge
+from sims4mcp.protos import FileSerialization_pb2
 
 
 def _make_mock_save() -> SaveFile:
@@ -62,8 +67,39 @@ class TestSimsCommand:
         runner = CliRunner()
         with patch("sims4mcp.cli._resolve_save", return_value=_make_mock_save()):
             result = runner.invoke(cli, ["sims", "--sim-id", "999"])
-        assert result.exit_code == 0
+        assert result.exit_code == 1
         assert "not found" in result.output.lower()
+
+    def test_sims_by_name_not_found(self) -> None:
+        with patch("sims4mcp.cli._resolve_save", return_value=_make_mock_save()):
+            result = CliRunner().invoke(cli, ["sims", "--name", "nobody"])
+        assert result.exit_code == 1
+        assert "'nobody'" in result.output
+
+
+class TestFailures:
+    def test_unreadable_save_has_a_message_not_a_traceback(self, tmp_path: Path) -> None:
+        bad = tmp_path / "bad.save"
+        bad.write_bytes(b"junk")
+        result = CliRunner().invoke(cli, ["info", str(bad)])
+        assert result.exit_code == 1
+        assert "Error: Cannot read" in result.output and "Not a DBPF file" in result.output
+
+    def test_build_names_without_game_files(self, tmp_path: Path) -> None:
+        result = CliRunner().invoke(cli, ["build-names", str(tmp_path)])
+        assert result.exit_code == 1
+        assert "Error: No Simulation" in result.output
+
+    def test_piped_output_holds_any_name(self, tmp_path: Path) -> None:
+        sgd = FileSerialization_pb2.SaveGameData()
+        sgd.households.add(household_id=1, name="Trần Đại")
+        save = tmp_path / "vi.save"
+        save.write_bytes(make_dbpf_v2([(0xD, sgd.SerializeToString())]))
+        # An ANSI code page, as Windows gives a pipe by default.
+        env = {**os.environ, "PYTHONUTF8": "0", "PYTHONIOENCODING": "cp1252"}
+        args = [sys.executable, "-m", "sims4mcp", "households", str(save)]
+        out = subprocess.run(args, env=env, capture_output=True, check=True).stdout
+        assert "Trần Đại" in out.decode("utf-8")
 
 
 class TestHouseholdsCommand:

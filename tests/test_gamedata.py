@@ -186,19 +186,29 @@ def test_tokens_in_a_sims_own_names(tmp_path: Path) -> None:
         (65, [0x2386], "Deceased (65)"),
         (0, [0x3101], "Ghost (Death by Old Age)"),
         (0, [0x3102], None),  # a ghost power is not a cause of death
+        (0, [0x3103], None),  # nor is an event that turns a living Sim into a specter
+        (0, [0x3104], None),  # nor is a curse
+        (65, [0x3103, 0x3104, 0x3105, 0x3101], "Deceased (Death by Old Age)"),
+        (0, [0x3105], "Ghost (unknown cause)"),
+        (0, [0x3106], "Ghost (unknown cause)"),
+        (70, [0x3105], "Deceased (70)"),
     ],
 )
 def test_cause_of_death(tmp_path: Path, number: int, traits: list[int], status: str | None) -> None:
     names = make_names()
-    for tid, tuning, text in (
-        (0x3101, "trait_ghost_OldAge", "Death by Old Age"),
-        (0x3102, "trait_GhostPowers_Manifested", "Powers"),
+    for tid, tuning, text, trait_type in (
+        (0x3101, "trait_ghost_OldAge", "Death by Old Age", 5),
+        (0x3102, "trait_GhostPowers_Manifested", "Powers", 5),
+        (0x3103, "trait_Ghost_R3Event", "Temporary Specter", 5),
+        (0x3104, "trait_Ghost_Curses_NightStalker_Stalker", "Night Wraith", 4),
+        (0x3105, "trait_Ghost_UrbanMyth", "", 5),
+        (0x3106, "trait_IsGhost", "Ghost", 5),
     ):
         names.tuning[str(tid)] = {
             "kind": "trait",
             "tuning": tuning,
             "key": 1,
-            "trait_type": 1,
+            "trait_type": trait_type,
             "en": text,
         }
     save = FileSerialization_pb2.SaveGameData()

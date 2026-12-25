@@ -356,6 +356,12 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
     traits = _traits(attrs.trait_tracker.trait_ids, names)
     groups = {k: [own(t) for t in v] for k, v in traits.items()}
     cause = _ghost_trait(attrs.trait_tracker.trait_ids, names)
+    if cause:
+        cause = own(cause)
+    elif death_type:
+        cause = str(death_type)
+    elif cause is not None:
+        cause = "unknown cause"
     career = _career(attrs.sim_careers.careers, names)
     if career:
         career.name, career.title = own(career.name), career.title and own(career.title)
@@ -379,7 +385,7 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
         money=float(sd.money),
         household_id=sd.household_id or None,
         is_death=bool(death_type),
-        death_type=own(cause) if cause else str(death_type or "") or None,
+        death_type=cause,
         mood=_name(names, sd.current_mood) if sd.current_mood else None,
     )
 
@@ -411,13 +417,28 @@ def _traits(trait_ids: Iterable[int], names: GameNames | None) -> dict[str, list
 
 
 def _ghost_trait(trait_ids: Iterable[int], names: GameNames | None) -> str | None:
-    """The cause of death: a hidden trait_Ghost_* trait names it ("Death by Old Age")."""
+    """The cause of death of a ghost, which a hidden trait names ("Death by Old Age").
+
+    Empty for a ghost without a named cause, None for a Sim that is no ghost.
+    """
+    cause = None
     for t in trait_ids:
         entry = names.entry(t) if names else None
-        if names and entry and entry["tuning"].lower().startswith("trait_ghost_"):
+        if names is None or entry is None:
+            continue
+        tuning = entry["tuning"].lower()
+        if tuning == "trait_isghost":
+            cause = ""
+        # Type 5 leaves out a curse; the R3 event makes a living Sim a specter for a while.
+        elif (
+            tuning.startswith("trait_ghost_")
+            and tuning != "trait_ghost_r3event"
+            and entry.get("trait_type") == 5
+        ):
             if names.has_text(t):
                 return names.name(t)
-    return None
+            cause = ""
+    return cause
 
 
 def _career(careers: Any, names: GameNames | None) -> Career | None:

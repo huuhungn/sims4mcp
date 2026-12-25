@@ -51,22 +51,29 @@ def _open(path: Path) -> SaveFile:
     return save
 
 
-def _open_newest() -> tuple[SaveFile, str]:
+def _open_newest(reread: bool = False) -> tuple[SaveFile, str]:
     """The newest save that can be read, and a note when a newer one could not.
 
     The game gives a slot's current .save its own permissions, so over a network share often only
     the backups (.save.ver0) can be read.
     """
     error: ToolError | None = None
+    slot = ""
     for path in reversed(find_saves()):
         try:
             current = _current_save
-            if current is None or current.path != path or not _is_unchanged(path):
+            if reread or current is None or current.path != path or not _is_unchanged(path):
+                if current and error and _follow_newest and _stamp(path) < (_loaded_at or (0, 0)):
+                    break  # the copy in memory is newer than this file
                 current = _open(path)
-        except ToolError as exc:
-            error = error or exc
+        except (ToolError, OSError) as exc:
+            if error is None:
+                error, slot = ToolError(str(exc)), path.name.split(".")[0]
             continue
-        return current, f"Note: answering from the older {path.name}. {error}\n" if error else ""
+        if error is None:
+            return current, ""
+        other = "" if path.name.split(".")[0] == slot else ", which is another save slot"
+        return current, f"Note: answering from the older {path.name}{other}. {error}\n"
     raise error or ToolError(
         f"No save files in {default_save_dir()}. Call load_save with the full path of a "
         ".save file, or set SIMS4MCP_SAVE_DIR to the folder that holds the saves."
@@ -113,7 +120,7 @@ def load_save_tool(path: str = "") -> str:
             save = _open(default_save_dir() / path.strip())  # an absolute path replaces the folder
             _follow_newest = False
         else:
-            save, note = _open_newest()
+            save, note = _open_newest(reread=True)  # the name index may be new
             _follow_newest = True
     return f"{note}Loaded: {save.name} ({save.slot_name}), {len(save.sims)} Sims, from {save.path}"
 

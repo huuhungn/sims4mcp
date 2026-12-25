@@ -112,7 +112,7 @@ def test_a_locked_save_is_explained_and_the_earlier_copy_still_answers(
     monkeypatch.setattr(mcp_server, "load_save", locked)
     assert "copy the file" in error("load_save", {"path": "b.save"})
     out = call("list_households", {})
-    assert "Note: answering from the older a.save. Cannot read" in out
+    assert "Note: answering from the older a.save, which is another save slot. Cannot read" in out
     assert "Test Family" in out
     # A miss may be due to the old copy, so it carries the note as well.
     assert "Note: answering from the older a.save" in error("get_sim", {"sim_name": "clone"})
@@ -142,6 +142,43 @@ def test_the_newest_readable_save_answers_when_the_newest_is_locked(
     write_save(tmp_path / "a.save", "Current", 5000)
     assert slot() == "Current"
     assert "Note:" not in call("list_sims", {})
+
+
+def test_older_files_are_tried_in_turn_and_another_slot_is_named(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_save(tmp_path / "b.save", "B", 500)
+    write_save(tmp_path / "a.save.ver1", "Older", 1000)
+    write_save(tmp_path / "a.save.ver0", "Backup", 2000).write_bytes(b"junk")
+    os.utime(tmp_path / "a.save.ver0", (2000, 2000))
+    (tmp_path / "a.save").write_bytes(b"junk")
+    out = call("load_save", {})
+    assert "older a.save.ver1. " in out and "a.save is not a readable" in out and "(Older)" in out
+    (tmp_path / "a.save.ver1").unlink()
+    monkeypatch.setattr(mcp_server, "_current_save", None)
+    assert "older b.save, which is another save slot. " in call("list_sims", {})
+
+
+def test_a_copy_in_memory_is_not_replaced_by_an_older_backup(tmp_path: Path) -> None:
+    write_save(tmp_path / "a.save.ver0", "Backup", 2000)
+    a = write_save(tmp_path / "a.save", "Current", 3000)
+    assert slot() == "Current"
+    a.write_bytes(b"half")  # the game is writing it again
+    os.utime(a, (4000, 4000))
+    assert "Note: answering from a.save as read earlier" in call("list_sims", {})
+    assert slot() == "Current"
+
+
+def test_load_save_reads_an_unchanged_save_again(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    write_save(tmp_path / "a.save", "A", 1000)
+    call("load_save", {})
+    before = mcp_server._current_save
+    call("list_sims", {})
+    assert mcp_server._current_save is before
+    call("load_save", {})  # names from a new index are applied while reading
+    assert mcp_server._current_save is not before
 
 
 def test_a_lost_network_share_is_explained(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:

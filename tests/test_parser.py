@@ -181,6 +181,7 @@ class TestFindSaves:
     def test_find_saves_defaults_to_documents(self) -> None:
         assert isinstance(find_saves(), list)
 
+
 def test_find_saves_skips_what_is_not_a_readable_save(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

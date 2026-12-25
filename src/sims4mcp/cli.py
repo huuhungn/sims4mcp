@@ -71,9 +71,7 @@ def info(path: str | None, save_dir: str | None) -> None:
     type=click.Path(exists=True, file_okay=False),
     help="Search for save files in DIR.",
 )
-def sims(
-    path: str | None, sim_id: int | None, sim_name: str | None, save_dir: str | None
-) -> None:
+def sims(path: str | None, sim_id: int | None, sim_name: str | None, save_dir: str | None) -> None:
     """List all Sims in a save, or only those matching --sim-id or --name."""
     sf = _resolve_save(path, save_dir)
 

@@ -17,8 +17,19 @@ NULL_OFFSET = -0x80000000
 T_BOOL, T_INT32, T_UINT32, T_INT64, T_UINT64, T_FLOAT = 0, 6, 7, 8, 9, 10
 T_OBJECT, T_VECTOR, T_TABLE_REF, T_LOC_KEY = 13, 14, 18, 20
 SCALAR_FORMATS = {
-    T_BOOL: "<?", 1: "<b", 2: "<b", 3: "<B", 4: "<h", 5: "<H", T_INT32: "<i", T_UINT32: "<I",
-    T_INT64: "<q", T_UINT64: "<Q", T_FLOAT: "<f", T_TABLE_REF: "<Q", T_LOC_KEY: "<I",
+    T_BOOL: "<?",
+    1: "<b",
+    2: "<b",
+    3: "<B",
+    4: "<h",
+    5: "<H",
+    T_INT32: "<i",
+    T_UINT32: "<I",
+    T_INT64: "<q",
+    T_UINT64: "<Q",
+    T_FLOAT: "<f",
+    T_TABLE_REF: "<Q",
+    T_LOC_KEY: "<I",
 }
 
 
@@ -76,8 +87,15 @@ class SimData:
             (row_count,) = struct.unpack_from("<I", b, p + 24)
             schema, cols = schemas.get(spos, ("", [])) if spos is not None else ("", [])
             tables.append(
-                Table(self._cstr(self._rel(p)), schema, dtype, row_size, self._rel(p + 20),
-                      row_count, cols)
+                Table(
+                    self._cstr(self._rel(p)),
+                    schema,
+                    dtype,
+                    row_size,
+                    self._rel(p + 20),
+                    row_count,
+                    cols,
+                )
             )
         return tables
 

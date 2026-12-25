@@ -64,7 +64,9 @@ answer from the copy read before and say so. Example client config:
 ## Tests
 
 ```sh
+pip install -e . --group dev   # pip 25.1+
 pytest -v   # synthetic fixtures; set SIMS4MCP_REAL_SAVE=<path to a .save> to also parse a real save
+ruff check . && ruff format --check . && mypy src
 ```
 
 ## Save format

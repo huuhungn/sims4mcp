@@ -112,3 +112,16 @@ def minimal_save(tmp_path: Path) -> Path:
     p = tmp_path / "test_save.save"
     p.write_bytes(make_dbpf_v2([(0xD, make_save_game_data())], COMPRESS_INTERNAL))
     return p
+
+
+@pytest.fixture
+def unnamed_save(tmp_path: Path) -> Path:
+    """The minimal save plus an NPC named only by a string key and a pet with no last name."""
+    sgd = FileSerialization_pb2.SaveGameData()
+    sgd.ParseFromString(make_save_game_data())
+    sgd.sims.add(sim_id=1003, household_id=2, full_name_key=123, age=32)
+    sgd.sims.add(sim_id=1004, household_id=2, first_name="Doc", age=32)
+    sgd.save_slot.gameplay_data.relationship_service.relationships.add(sim_id_a=1001, sim_id_b=1003)
+    p = tmp_path / "unnamed.save"
+    p.write_bytes(make_dbpf_v2([(0xD, sgd.SerializeToString())]))
+    return p

@@ -57,7 +57,7 @@ def info(path: str | None, save_dir: str | None) -> None:
         click.echo(f"  Funds:{funds}")
         for sim in hh.sims:
             age = f" ({sim.age.value})" if sim.age else ""
-            click.echo(f"    {sim.first_name} {sim.last_name}{age}")
+            click.echo(f"    {sim.full_name}{age}")
 
 
 @cli.command()
@@ -80,7 +80,7 @@ def sims(path: str | None, sim_id: int | None, sim_name: str | None, save_dir: s
         for sim in hh.sims:
             if sim_id is not None and sim.id != sim_id:
                 continue
-            if sim_name and sim_name.lower() not in f"{sim.first_name} {sim.last_name}".lower():
+            if sim_name and sim_name.lower() not in sim.full_name.lower():
                 continue
             found = True
             for line in sim_lines(sim, hh.name):
@@ -108,7 +108,7 @@ def households(path: str | None, save_dir: str | None) -> None:
     sf = _resolve_save(path, save_dir)
 
     for hh in sf.households:
-        sims_list = ", ".join(f"{s.first_name} {s.last_name}" for s in hh.sims)
+        sims_list = ", ".join(s.full_name for s in hh.sims)
         funds = f" \u00a7{hh.funds.simoleons:,.0f}" if hh.funds else ""
         click.echo(f"  {click.style(hh.name, bold=True)}{funds}")
         click.echo(f"    Sims: {sims_list}")

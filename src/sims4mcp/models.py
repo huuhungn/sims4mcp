@@ -82,6 +82,11 @@ class Sim:
     death_type: str | None = None
     mood: str | None = None
 
+    @property
+    def full_name(self) -> str:
+        # Some NPCs (the Grim Reaper) have no name text in the save, only a string key.
+        return f"{self.first_name} {self.last_name}".strip() or "(unnamed)"
+
 
 @dataclass
 class Household:

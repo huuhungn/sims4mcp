@@ -318,11 +318,11 @@ class SaveFileParser:
             )
             for hh in sgd.households
         }
-        names_by_id = {sd.sim_id: f"{sd.first_name} {sd.last_name}".strip() for sd in sgd.sims}
-        female = {sd.sim_id for sd in sgd.sims if GENDER_MAP.get(sd.gender) == SimGender.FEMALE}
+        sims = [_sim_from_proto(sd, self.names) for sd in sgd.sims]
+        names_by_id = {sim.id: sim.full_name for sim in sims}
+        female = {sim.id for sim in sims if sim.gender == SimGender.FEMALE}
         relationships = _relationships_by_sim(sgd, names_by_id, female, self.names)
-        for sd in sgd.sims:
-            sim = _sim_from_proto(sd, self.names)
+        for sd, sim in zip(sgd.sims, sims, strict=True):
             sim.relationships = relationships.get(sd.sim_id, [])
             hh = households.get(sd.household_id)
             if hh is not None:

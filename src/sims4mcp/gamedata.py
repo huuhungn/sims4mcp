@@ -231,7 +231,14 @@ class GameNames:
         if not target.is_file():
             return None
         try:
-            return cls(json.loads(target.read_text(encoding="utf-8")))
+            names = cls(json.loads(target.read_text(encoding="utf-8")))
+            # Checked here: a wrong shape would otherwise fail only at the first lookup.
+            if not isinstance(names.skill_levels, dict) or not all(
+                isinstance(e, dict) and "kind" in e and isinstance(e.get("tuning"), str)
+                for e in names.tuning.values()
+            ):
+                raise ValueError("unexpected layout")
+            return names
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             print(f"sims4mcp: ignoring name index {target}: {exc}", file=sys.stderr)
             return None

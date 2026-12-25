@@ -151,3 +151,14 @@ class TestHelp:
         assert "info" in result.output
         assert "sims" in result.output
         assert "households" in result.output
+
+
+def test_every_command_names_a_sim_without_a_name(unnamed_save: Path) -> None:
+    runner = CliRunner()
+    info = runner.invoke(cli, ["info", str(unnamed_save)]).output
+    assert "    (unnamed) (adult)\n    Doc (adult)\n" in info
+    households = runner.invoke(cli, ["households", str(unnamed_save)]).output
+    assert "Sims: Bob Roe, (unnamed), Doc\n" in households
+    found = runner.invoke(cli, ["sims", "--name", "unnamed", str(unnamed_save)])
+    assert found.exit_code == 0
+    assert "[1003] (unnamed)\n" in found.output

@@ -6,7 +6,7 @@ from sims4mcp.models import Sim
 
 
 def sim_lines(sim: Sim, household: str | None = None) -> list[str]:
-    lines = [f"[{sim.id}] {sim.first_name} {sim.last_name}"]
+    lines = [f"[{sim.id}] {sim.full_name}"]
     if sim.age:
         lines.append(f"  Age:      {sim.age.value}")
     if sim.gender:

@@ -112,7 +112,7 @@ def list_households() -> str:
     save, note = _get_save()
     lines = []
     for hh in save.households:
-        sims_list = ", ".join(f"{s.first_name} {s.last_name}" for s in hh.sims)
+        sims_list = ", ".join(s.full_name for s in hh.sims)
         funds = f" §{hh.funds.simoleons:,.0f}" if hh.funds else ""
         player = " (player)" if hh.is_player else ""
         active = " (active)" if hh.id == save.active_household_id else ""
@@ -122,7 +122,7 @@ def list_households() -> str:
 
 def _brief(sim: Sim, household: Household) -> str:
     age = f" ({sim.age.value})" if sim.age else ""
-    return f"  [{sim.id}] {sim.first_name} {sim.last_name}{age} — {household.name}"
+    return f"  [{sim.id}] {sim.full_name}{age} — {household.name}"
 
 
 @server.tool()
@@ -159,7 +159,7 @@ def get_sim(sim_id: str | int | None = None, sim_name: str = "") -> str:
     def matches_query(sim: Sim) -> bool:
         if wanted:
             return str(sim.id) == wanted
-        return name in f"{sim.first_name} {sim.last_name}".lower()
+        return name in sim.full_name.lower()
 
     save, note = _get_save()
     matches = [(sim, hh) for hh in save.households for sim in hh.sims if matches_query(sim)]

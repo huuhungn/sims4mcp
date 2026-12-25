@@ -194,3 +194,11 @@ def test_many_matches_are_listed_with_ids_only(tmp_path: Path) -> None:
     one = call("get_sim", {"sim_id": "433154325468840003", "sim_name": "clone"})
     assert "[433154325468840003]" in one and "Household: Roe" in one and "match" not in one
     assert "Jane Doe" in call("get_sim", {"sim_id": None, "sim_name": "jane"})
+
+
+def test_tools_name_a_sim_without_a_name(unnamed_save: Path) -> None:
+    mcp_server.load_save_tool(str(unnamed_save))
+    assert "Bob Roe, (unnamed), Doc" in mcp_server.list_households()
+    assert "[1003] (unnamed) (adult)" in mcp_server.list_sims()
+    assert mcp_server.get_sim(sim_name="unnamed").startswith("[1003] (unnamed)\n")
+    assert "    (unnamed): +0 / +0" in mcp_server.get_sim(sim_id="1001")

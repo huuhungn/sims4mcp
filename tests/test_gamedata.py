@@ -8,6 +8,7 @@ from conftest import make_dbpf_v2, make_save_game_data
 
 from sims4mcp.gamedata import SIMDATA, STBL, GameNames, build_names, stbl_entries, tuning_hash
 from sims4mcp.parser import COMPRESS_DELETED, load_save
+from sims4mcp.protos import FileSerialization_pb2
 from sims4mcp.report import sim_lines
 from sims4mcp.simdata import SimData
 
@@ -152,7 +153,43 @@ def test_gendered_text() -> None:
 
     text = "{M1.Anh}{F1.Chị} của {M0.cậu ấy}{F0.cô ấy}"
     assert _gendered(text, me_female=True, other_female=False) == "Anh của cô ấy"
+    assert _gendered("{F0.Mẹ}{M0.Bố} Nội Trợ", me_female=True, other_female=False) == "Mẹ Nội Trợ"
+    assert _gendered("{F0.Mẹ}{M0.Bố} Nội Trợ", me_female=False, other_female=True) == "Bố Nội Trợ"
     assert _gendered("Bạn Tốt", me_female=False, other_female=True) == "Bạn Tốt"
+
+
+def test_tokens_in_a_sims_own_names(tmp_path: Path) -> None:
+    names = make_names()
+    names.tuning[str(0x903)]["en"] = "{M0.Delivery Boy}{F0.Delivery Girl}"
+    names.tuning[str(0xDEF)]["en"] = "{F0.Mum}{M0.Dad} at Home"
+    # The hidden commodity becomes a moodlet with a name of its own.
+    names.tuning[str(0x6001)] = {
+        "kind": "buff",
+        "tuning": "Buff_Fate",
+        "key": 5,
+        "en": "<b>Fate</b> of {0.SimFirstName}: <font color='#8B0000'>{M0.his}{F0.her}</font>",
+    }
+    names.tuning[str(0x3003)]["en"] = "Romance <i>(not {T0.Mess Around}{DAE0.WooHoo})</i>"
+    p = tmp_path / "tokens.save"
+    p.write_bytes(make_dbpf_v2([(0xD, make_save_game_data())]))
+    jane = next(s for s in load_save(p, names).sims if s.first_name == "Jane")  # adult woman
+    assert jane.career is not None
+    assert (jane.career.name, jane.career.title) == ("Mum at Home", "Delivery Girl")
+    assert [m.name for m in jane.moodlets] == ["Fate of Jane: her"]
+    assert jane.turn_ons == ["Romance (not WooHoo)"]
+
+
+def test_tokens_for_a_teen_boy(tmp_path: Path) -> None:
+    names = make_names()
+    names.tuning[str(0x3003)]["en"] = "{M0.His}{F0.Her} {T0.Mess Around}{DAE0.WooHoo}"
+    save = FileSerialization_pb2.SaveGameData()
+    save.ParseFromString(make_save_game_data())
+    sim = next(s for s in save.sims if s.first_name == "Jane")
+    sim.age, sim.gender = 8, 4096  # a teen boy
+    p = tmp_path / "teen.save"
+    p.write_bytes(make_dbpf_v2([(0xD, save.SerializeToString())]))
+    jane = next(s for s in load_save(p, names).sims if s.first_name == "Jane")
+    assert jane.turn_ons == ["His Mess Around"]
 
 
 def test_tuning_hash_is_fnv1_64() -> None:
@@ -171,6 +208,26 @@ def test_broken_index_is_ignored(tmp_path: Path) -> None:
     bad = tmp_path / "names.json"
     bad.write_text("{not json", encoding="utf-8")
     assert GameNames.load(bad) is None
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"tuning": []}',
+        '{"tuning": {"1": 5}}',
+        '{"tuning": {"1": {"kind": "buff"}}}',
+        '{"tuning": {"1": {"tuning": "x"}}}',
+        '{"tuning": {"1": {"kind": "buff", "tuning": null}}}',
+        '{"skill_levels": []}',
+    ],
+)
+def test_wrong_shaped_index_is_ignored(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    bad = tmp_path / "names.json"
+    bad.write_text(text, encoding="utf-8")
+    assert GameNames.load(bad) is None
+    assert "ignoring name index" in capsys.readouterr().err
 
 
 def test_skill_level_is_cumulative() -> None:

@@ -14,7 +14,13 @@ from conftest import (
 )
 
 from sims4mcp.models import SimAge, SimGender
-from sims4mcp.parser import DBPFReader, find_saves, load_save, refpack_decompress
+from sims4mcp.parser import (
+    DBPFReader,
+    SaveFileParser,
+    find_saves,
+    load_save,
+    refpack_decompress,
+)
 
 
 class TestRefPack:
@@ -144,13 +150,24 @@ class TestSaveFileParser:
             load_save(p)
 
 
+def test_sims_without_a_full_name(unnamed_save: Path) -> None:
+    sf = load_save(unnamed_save)
+    assert [s.full_name for s in sf.households[1].sims] == ["Bob Roe", "(unnamed)", "Doc"]
+    jane = sf.households[0].sims[0]
+    assert "(unnamed)" in [r.sim_name for r in jane.relationships]
+
+
 @pytest.mark.skipif(
     not os.environ.get("SIMS4MCP_REAL_SAVE"), reason="set SIMS4MCP_REAL_SAVE to a real .save"
 )
 def test_real_save() -> None:
-    sf = load_save(os.environ["SIMS4MCP_REAL_SAVE"])
+    path = Path(os.environ["SIMS4MCP_REAL_SAVE"])
+    sf = load_save(path)
     assert sf.households and sf.sims
-    assert all(s.first_name for s in sf.sims)
+    # Some NPCs have no first name, only a string key for the whole name.
+    raw = SaveFileParser(path).read_save_game_data()
+    assert all(sd.first_name or sd.full_name_key for sd in raw.sims)
+    assert all(s.full_name.strip() for s in sf.sims)
     assert any(h.is_player for h in sf.households)
 
 

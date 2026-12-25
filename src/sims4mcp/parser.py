@@ -318,11 +318,11 @@ class SaveFileParser:
             )
             for hh in sgd.households
         }
-        names_by_id = {sd.sim_id: f"{sd.first_name} {sd.last_name}".strip() for sd in sgd.sims}
-        female = {sd.sim_id for sd in sgd.sims if GENDER_MAP.get(sd.gender) == SimGender.FEMALE}
+        sims = [_sim_from_proto(sd, self.names) for sd in sgd.sims]
+        names_by_id = {sim.id: sim.full_name for sim in sims}
+        female = {sim.id for sim in sims if sim.gender == SimGender.FEMALE}
         relationships = _relationships_by_sim(sgd, names_by_id, female, self.names)
-        for sd in sgd.sims:
-            sim = _sim_from_proto(sd, self.names)
+        for sd, sim in zip(sgd.sims, sims, strict=True):
             sim.relationships = relationships.get(sd.sim_id, [])
             hh = households.get(sd.household_id)
             if hh is not None:
@@ -347,21 +347,34 @@ def _name(names: GameNames | None, tuning_id: int) -> str:
 def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) -> Sim:
     attrs = sd.attributes
     death_type = attrs.death_tracker.death_type
-    groups = _traits(attrs.trait_tracker.trait_ids, names)
+    age, gender = AGE_MAP.get(sd.age), GENDER_MAP.get(sd.gender)
+
+    def own(text: str) -> str:
+        text = text.replace("{0.SimFirstName}", sd.first_name)
+        return _own_text(text, gender == SimGender.FEMALE, age == SimAge.TEEN)
+
+    traits = _traits(attrs.trait_tracker.trait_ids, names)
+    groups = {k: [own(t) for t in v] for k, v in traits.items()}
+    career = _career(attrs.sim_careers.careers, names)
+    if career:
+        career.name, career.title = own(career.name), career.title and own(career.title)
+    moodlets = _moodlets(attrs.commodity_tracker.commodities, names)
+    for m in moodlets:
+        m.name = own(m.name)
     return Sim(
         id=sd.sim_id,
         first_name=sd.first_name,
         last_name=sd.last_name,
-        age=AGE_MAP.get(sd.age),
-        gender=GENDER_MAP.get(sd.gender),
+        age=age,
+        gender=gender,
         traits=groups["traits"],
         likes=groups["likes"],
         dislikes=groups["dislikes"],
         turn_ons=groups["turn_ons"],
         turn_offs=groups["turn_offs"],
-        career=_career(attrs.sim_careers.careers, names),
+        career=career,
         skills=_skills(attrs.skill_tracker.skills, names),
-        moodlets=_moodlets(attrs.commodity_tracker.commodities, names),
+        moodlets=moodlets,
         money=float(sd.money),
         household_id=sd.household_id or None,
         is_death=bool(death_type),
@@ -455,16 +468,25 @@ def _moodlets(commodities: Any, names: GameNames | None) -> list[Moodlet]:
     return out
 
 
-# shortcut: only "{Mn.x}{Fn.y}" pairs in that order; other forms stay raw (none in game text
-# today), extend if a pack adds them.
-_GENDER_PAIR = re.compile(r"\{M(\d)\.([^}]*)\}\{F\1\.([^}]*)\}")
+_GENDER = re.compile(r"\{([MF])(\d)\.([^}]*)\}")  # game text has both {M0.x}{F0.y} and {F0.y}{M0.x}
 
 
 def _gendered(text: str, me_female: bool, other_female: bool) -> str:
     """Resolve {M0.he}{F0.she} (token 0, the Sim) and {M1.x}{F1.y} (token 1, the other Sim)."""
-    return _GENDER_PAIR.sub(
-        lambda m: m[3] if (me_female if m[1] == "0" else other_female) else m[2], text
+    return _GENDER.sub(
+        lambda m: m[3] if (m[1] == "F") == (me_female if m[2] == "0" else other_female) else "",
+        text,
     )
+
+
+# "{T0.Mess Around}{DAE0.WooHoo}": the first text is for a teen Sim, the second for an older one.
+_AGE_PAIR = re.compile(r"\{T0\.([^}]*)\}\{DAE0\.([^}]*)\}")
+
+
+def _own_text(text: str, female: bool, teen: bool) -> str:
+    """Resolve the tokens in a name on the Sim's own profile and drop its style tags."""
+    text = _AGE_PAIR.sub(lambda m: m[1] if teen else m[2], _gendered(text, female, female))
+    return re.sub(r"</?(?:i|b|font)\b[^>]*>", "", text)
 
 
 def _add_bits(

@@ -350,6 +350,7 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
     age, gender = AGE_MAP.get(sd.age), GENDER_MAP.get(sd.gender)
 
     def own(text: str) -> str:
+        text = text.replace("{0.SimFirstName}", sd.first_name)
         return _own_text(text, gender == SimGender.FEMALE, age == SimAge.TEEN)
 
     traits = _traits(attrs.trait_tracker.trait_ids, names)
@@ -467,15 +468,14 @@ def _moodlets(commodities: Any, names: GameNames | None) -> list[Moodlet]:
     return out
 
 
-# shortcut: only "{Mn.x}{Fn.y}" pairs in that order; other forms stay raw (none in game text
-# today), extend if a pack adds them.
-_GENDER_PAIR = re.compile(r"\{M(\d)\.([^}]*)\}\{F\1\.([^}]*)\}")
+_GENDER = re.compile(r"\{([MF])(\d)\.([^}]*)\}")  # game text has both {M0.x}{F0.y} and {F0.y}{M0.x}
 
 
 def _gendered(text: str, me_female: bool, other_female: bool) -> str:
     """Resolve {M0.he}{F0.she} (token 0, the Sim) and {M1.x}{F1.y} (token 1, the other Sim)."""
-    return _GENDER_PAIR.sub(
-        lambda m: m[3] if (me_female if m[1] == "0" else other_female) else m[2], text
+    return _GENDER.sub(
+        lambda m: m[3] if (m[1] == "F") == (me_female if m[2] == "0" else other_female) else "",
+        text,
     )
 
 
@@ -484,9 +484,9 @@ _AGE_PAIR = re.compile(r"\{T0\.([^}]*)\}\{DAE0\.([^}]*)\}")
 
 
 def _own_text(text: str, female: bool, teen: bool) -> str:
-    """Resolve the tokens in a name on the Sim's own profile and drop its italic tags."""
+    """Resolve the tokens in a name on the Sim's own profile and drop its style tags."""
     text = _AGE_PAIR.sub(lambda m: m[1] if teen else m[2], _gendered(text, female, female))
-    return text.replace("<i>", "").replace("</i>", "")
+    return re.sub(r"</?(?:i|b|font)\b[^>]*>", "", text)
 
 
 def _add_bits(

@@ -15,7 +15,7 @@ dependencies = [
 ]
 
 [dependency-groups]
-dev = ["mypy", "pytest", "ruff~=0.17.0", "types-protobuf"]
+dev = ["mypy~=2.5", "pytest", "ruff~=0.17.0", "types-protobuf"]
 
 [project.scripts]
 sims4mcp = "sims4mcp.cli:cli"

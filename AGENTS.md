@@ -14,13 +14,17 @@ Entrypoints:
 ## Dev commands
 
 ```sh
-pip install -e .                    # install in editable mode
+pip install -e . --group dev        # editable install plus test tools (pip 25.1+)
 pytest -v                            # run all tests (no config needed)
 pytest tests/ -k "dbpf or cli"     # run a focused subset
 python -m sims4mcp info <save>     # CLI usage
 python -m sims4mcp.mcp_server       # start MCP server over stdio
-ruff check src tests                # lint
+ruff check .                        # lint
+ruff format --check .               # format
+mypy src                            # types (strict)
 ```
+
+CI (`.github/workflows/ci.yml`) runs those last three and `pytest` on Linux and Windows.
 
 No test save files needed in repo — synthetic DBPF fixtures are in `tests/conftest.py`.
 

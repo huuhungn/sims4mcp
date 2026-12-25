@@ -155,6 +155,25 @@ def test_gendered_text() -> None:
     assert _gendered("Bạn Tốt", me_female=False, other_female=True) == "Bạn Tốt"
 
 
+def test_tokens_in_a_sims_own_names(tmp_path: Path) -> None:
+    names = make_names()
+    names.tuning[str(0x903)]["en"] = "{M0.Delivery Boy}{F0.Delivery Girl}"
+    names.tuning[str(0x3003)]["en"] = "Romance <i>(not {T0.Mess Around}{DAE0.WooHoo})</i>"
+    p = tmp_path / "tokens.save"
+    p.write_bytes(make_dbpf_v2([(0xD, make_save_game_data())]))
+    jane = next(s for s in load_save(p, names).sims if s.first_name == "Jane")  # adult woman
+    assert jane.career is not None
+    assert jane.career.title == "Delivery Girl"
+    assert jane.turn_ons == ["Romance (not WooHoo)"]
+
+
+def test_age_token_for_a_teen() -> None:
+    from sims4mcp.parser import _own_text
+
+    text = "{T0.Mess Around}{DAE0.WooHoo}"
+    assert _own_text(text, female=False, teen=True) == "Mess Around"
+
+
 def test_tuning_hash_is_fnv1_64() -> None:
     assert tuning_hash("a") == 0xAF63BD4C8601B7BE  # FNV-1 64 test vector
     assert tuning_hash("A") == tuning_hash("a")

@@ -347,21 +347,33 @@ def _name(names: GameNames | None, tuning_id: int) -> str:
 def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) -> Sim:
     attrs = sd.attributes
     death_type = attrs.death_tracker.death_type
-    groups = _traits(attrs.trait_tracker.trait_ids, names)
+    age, gender = AGE_MAP.get(sd.age), GENDER_MAP.get(sd.gender)
+
+    def own(text: str) -> str:
+        return _own_text(text, gender == SimGender.FEMALE, age == SimAge.TEEN)
+
+    traits = _traits(attrs.trait_tracker.trait_ids, names)
+    groups = {k: [own(t) for t in v] for k, v in traits.items()}
+    career = _career(attrs.sim_careers.careers, names)
+    if career:
+        career.name, career.title = own(career.name), career.title and own(career.title)
+    moodlets = _moodlets(attrs.commodity_tracker.commodities, names)
+    for m in moodlets:
+        m.name = own(m.name)
     return Sim(
         id=sd.sim_id,
         first_name=sd.first_name,
         last_name=sd.last_name,
-        age=AGE_MAP.get(sd.age),
-        gender=GENDER_MAP.get(sd.gender),
+        age=age,
+        gender=gender,
         traits=groups["traits"],
         likes=groups["likes"],
         dislikes=groups["dislikes"],
         turn_ons=groups["turn_ons"],
         turn_offs=groups["turn_offs"],
-        career=_career(attrs.sim_careers.careers, names),
+        career=career,
         skills=_skills(attrs.skill_tracker.skills, names),
-        moodlets=_moodlets(attrs.commodity_tracker.commodities, names),
+        moodlets=moodlets,
         money=float(sd.money),
         household_id=sd.household_id or None,
         is_death=bool(death_type),
@@ -465,6 +477,16 @@ def _gendered(text: str, me_female: bool, other_female: bool) -> str:
     return _GENDER_PAIR.sub(
         lambda m: m[3] if (me_female if m[1] == "0" else other_female) else m[2], text
     )
+
+
+# "{T0.Mess Around}{DAE0.WooHoo}": the first text is for a teen Sim, the second for an older one.
+_AGE_PAIR = re.compile(r"\{T0\.([^}]*)\}\{DAE0\.([^}]*)\}")
+
+
+def _own_text(text: str, female: bool, teen: bool) -> str:
+    """Resolve the tokens in a name on the Sim's own profile and drop its italic tags."""
+    text = _AGE_PAIR.sub(lambda m: m[1] if teen else m[2], _gendered(text, female, female))
+    return text.replace("<i>", "").replace("</i>", "")
 
 
 def _add_bits(

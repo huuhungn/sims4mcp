@@ -441,6 +441,24 @@ def test_build_names_from_game_folder(tmp_path: Path) -> None:
     assert messages[-2:] == ["English strings: 1/1", "Translated strings: 1/1"]
 
 
+def test_pack_copy_wins_over_the_base_game(tmp_path: Path) -> None:
+    base = make_dbpf_v2([(SIMDATA, make_simdata(), 0x216AE)])
+    pack = make_simdata().replace(b"trait_Cheerful", b"trait_FromPack")
+    for folder, name, data in (
+        ("Data/Simulation", "SimulationFullBuild0", base),
+        ("Data/Simulation", "SimulationDeltaBuild0", base),  # read again, still under the pack
+        ("EP01", "SimulationFullBuild0", make_dbpf_v2([(SIMDATA, pack, 0x216AE)])),
+    ):
+        (tmp_path / folder).mkdir(parents=True, exist_ok=True)
+        (tmp_path / folder / f"{name}.package").write_bytes(data)
+
+    names = GameNames.load(build_names(tmp_path, out=tmp_path / "names.json"))
+
+    assert names is not None
+    entry = names.entry(0x216AE)
+    assert entry is not None and entry["tuning"] == "trait_FromPack"
+
+
 def test_build_names_needs_simulation_packages(tmp_path: Path) -> None:
     with pytest.raises(FileNotFoundError):
         build_names(tmp_path, out=tmp_path / "names.json")

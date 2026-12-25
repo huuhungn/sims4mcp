@@ -36,6 +36,9 @@ with translated string packages, such as the Vietnamese package of the Sims 4 Tr
 sims4mcp build-names "C:/Program Files/EA Games/The Sims 4" path/to/translation.package
 ```
 
+Run it on the PC that has the game (seconds) and copy the index over: reading the packages through a
+slow network share can take hours. Build it again after a game patch.
+
 It reads each pack's SimData tuning (traits, likes, Lovestruck turn-ons and turn-offs, careers and
 level titles, skills and their level costs, buffs, moods, relationship bits) and string tables, and writes
 `%LOCALAPPDATA%/sims4mcp/names.json` (`~/.cache/sims4mcp/names.json` elsewhere,

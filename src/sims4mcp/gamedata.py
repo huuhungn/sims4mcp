@@ -167,7 +167,7 @@ def build_names(
 ) -> Path:
     """Build the name index from a game folder (read only) and write it as JSON."""
     say = progress or (lambda _m: None)
-    tuning: dict[str, Any] = {}
+    packs: dict[str, dict[str, Any]] = {}  # "Simulation" (the base game), "EP01", ...
     modules: dict[str, Any] = {}
     packages = simulation_packages(game_dir)
     if not packages:
@@ -175,21 +175,25 @@ def build_names(
     for i, path in enumerate(packages, 1):
         t0 = time.time()
         skipped = 0
+        pack = packs.setdefault(path.parent.name, {})
         with DBPFReader(path) as reader:
             for entry in reader.entries(SIMDATA):
-                if entry.compression == COMPRESS_DELETED:  # a delta package removes this tuning
-                    tuning.pop(str(entry.instance_id), None)
+                # A delta removes tuning from its own pack only: when a patch moves tuning to the
+                # base game, the pack's delta deletes the old copy and the base delta adds the new.
+                if entry.compression == COMPRESS_DELETED:
+                    pack.pop(str(entry.instance_id), None)
                     continue
                 try:
                     data = reader.read(entry)
                     if data[:4] == b"DATA":
-                        _index_simdata(SimData(data), entry.instance_id, tuning, modules)
+                        _index_simdata(SimData(data), entry.instance_id, pack, modules)
                 except (ValueError, struct.error, KeyError, IndexError):
                     skipped += 1  # one unreadable resource should not stop the whole build
         say(
             f"[{i}/{len(packages)}] {path.parent.name}/{path.name} {time.time() - t0:.0f}s"
             + (f", {skipped} skipped" if skipped else "")
         )
+    tuning = {i: e for pack in packs.values() for i, e in pack.items()}
     keys = {e["key"] for e in tuning.values() if e["key"]}
     english = _read_strings(string_packages(game_dir), keys)
     say(f"English strings: {len(english)}/{len(keys)}")

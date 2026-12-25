@@ -407,14 +407,18 @@ def test_build_names_from_game_folder(tmp_path: Path) -> None:
     game = tmp_path / "game"
     sim_dir = game / "Data" / "Simulation"
     sim_dir.mkdir(parents=True)
-    # Base game: trait_Cheerful (display_name key 0xABCD) twice; the EP01 delta deletes one.
+    # trait_Cheerful (display_name key 0xABCD) moved from EP01 to the base game: the EP01 delta
+    # deletes EP01's copy. It also deletes 0x5555, which only EP01 had.
     (sim_dir / "SimulationFullBuild0.package").write_bytes(
-        make_dbpf_v2([(SIMDATA, make_simdata(), 0x216AE), (SIMDATA, make_simdata(), 0x5555)])
+        make_dbpf_v2([(SIMDATA, make_simdata(), 0x216AE)])
     )
     (game / "EP01").mkdir()
+    (game / "EP01" / "SimulationFullBuild0.package").write_bytes(
+        make_dbpf_v2([(SIMDATA, make_simdata(), 0x216AE), (SIMDATA, make_simdata(), 0x5555)])
+    )
     (game / "Delta" / "EP01").mkdir(parents=True)
     (game / "Delta" / "EP01" / "SimulationDeltaBuild0.package").write_bytes(
-        make_dbpf_v2([(SIMDATA, b"", 0x5555)], COMPRESS_DELETED)
+        make_dbpf_v2([(SIMDATA, b"", 0x216AE), (SIMDATA, b"", 0x5555)], COMPRESS_DELETED)
     )
     (game / "Data" / "Client").mkdir()
     (game / "Data" / "Client" / "Strings_ENG_US.package").write_bytes(

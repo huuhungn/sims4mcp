@@ -79,7 +79,7 @@ class Sim:
     money: float = 0.0
     household_id: int | None = None
     is_death: bool = False
-    death_type: str | None = None
+    death_type: str | None = None  # the cause; a ghost the save does not mark dead has one too
     mood: str | None = None
 
     @property

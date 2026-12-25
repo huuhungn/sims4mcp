@@ -355,6 +355,7 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
 
     traits = _traits(attrs.trait_tracker.trait_ids, names)
     groups = {k: [own(t) for t in v] for k, v in traits.items()}
+    cause = _ghost_trait(attrs.trait_tracker.trait_ids, names)
     career = _career(attrs.sim_careers.careers, names)
     if career:
         career.name, career.title = own(career.name), career.title and own(career.title)
@@ -378,7 +379,7 @@ def _sim_from_proto(sd: FileSerialization_pb2.SimData, names: GameNames | None) 
         money=float(sd.money),
         household_id=sd.household_id or None,
         is_death=bool(death_type),
-        death_type=str(death_type) if death_type else None,
+        death_type=own(cause) if cause else str(death_type or "") or None,
         mood=_name(names, sd.current_mood) if sd.current_mood else None,
     )
 
@@ -407,6 +408,16 @@ def _traits(trait_ids: Iterable[int], names: GameNames | None) -> dict[str, list
         elif names and names.is_visible_trait(entry):
             groups["traits"].append(_name(names, t))
     return groups
+
+
+def _ghost_trait(trait_ids: Iterable[int], names: GameNames | None) -> str | None:
+    """The cause of death: a hidden trait_Ghost_* trait names it ("Death by Old Age")."""
+    for t in trait_ids:
+        entry = names.entry(t) if names else None
+        if names and entry and entry["tuning"].lower().startswith("trait_ghost_"):
+            if names.has_text(t):
+                return names.name(t)
+    return None
 
 
 def _career(careers: Any, names: GameNames | None) -> Career | None:

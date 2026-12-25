@@ -173,6 +173,19 @@ def test_broken_index_is_ignored(tmp_path: Path) -> None:
     assert GameNames.load(bad) is None
 
 
+@pytest.mark.parametrize(
+    "text",
+    ['{"tuning": []}', '{"tuning": {"1": 5}}', '{"tuning": {"1": {}}}', '{"skill_levels": []}'],
+)
+def test_wrong_shaped_index_is_ignored(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], text: str
+) -> None:
+    bad = tmp_path / "names.json"
+    bad.write_text(text, encoding="utf-8")
+    assert GameNames.load(bad) is None
+    assert "ignoring name index" in capsys.readouterr().err
+
+
 def test_skill_level_is_cumulative() -> None:
     names = make_names()
     assert names.skill_level(0x5001, 99) == 0

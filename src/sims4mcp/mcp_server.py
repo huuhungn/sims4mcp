@@ -51,33 +51,54 @@ def _open(path: Path) -> SaveFile:
     return save
 
 
-def _newest() -> Path:
-    saves = find_saves()
-    if not saves:
-        raise ToolError(
-            f"No save files in {default_save_dir()}. Call load_save with the full path of a "
-            ".save file, or set SIMS4MCP_SAVE_DIR to the folder that holds the saves."
-        )
-    return saves[-1]
+def _open_newest(reread: bool = False) -> tuple[SaveFile, str]:
+    """The newest save that can be read, and a note when a newer one could not.
+
+    The game gives a slot's current .save its own permissions, so over a network share often only
+    the backups (.save.ver0) can be read.
+    """
+    error: ToolError | None = None
+    slot = ""
+    for path in reversed(find_saves()):
+        try:
+            current = _current_save
+            if reread or current is None or current.path != path or not _is_unchanged(path):
+                if current and error and _follow_newest and _stamp(path) < (_loaded_at or (0, 0)):
+                    break  # the copy in memory is newer than this file
+                current = _open(path)
+        except (ToolError, OSError) as exc:
+            if error is None:
+                error, slot = ToolError(str(exc)), path.name.split(".")[0]
+            continue
+        if error is None:
+            return current, ""
+        other = "" if path.name.split(".")[0] == slot else ", which is another save slot"
+        return current, f"Note: answering from the older {path.name}{other}. {error}\n"
+    raise error or ToolError(
+        f"No save files in {default_save_dir()}. Call load_save with the full path of a "
+        ".save file, or set SIMS4MCP_SAVE_DIR to the folder that holds the saves."
+    )
+
+
+def _is_unchanged(path: Path) -> bool:
+    try:
+        return _stamp(path) == _loaded_at
+    except OSError:
+        return False  # _open reports why
 
 
 def _get_save() -> tuple[SaveFile, str]:
     """The current save, read again when the file changed or a newer one appeared, and a note.
 
-    When that reading fails (the game holds the file, or is writing it), the copy read earlier
-    still answers and the note says so; otherwise the note is empty.
+    When nothing can be read any more, the copy read earlier still answers and the note says so;
+    the note is empty when the save asked for was read.
     """
     with _lock:
         current = _current_save
         try:
-            path = _newest() if _follow_newest or current is None else current.path
-            if current is not None and current.path == path:
-                try:
-                    if _stamp(path) == _loaded_at:
-                        return current, ""
-                except OSError:
-                    pass  # _open reports why
-            return _open(path), ""
+            if _follow_newest or current is None:
+                return _open_newest()
+            return (current if _is_unchanged(current.path) else _open(current.path)), ""
         except ToolError as exc:
             if current is None:
                 raise
@@ -93,14 +114,15 @@ def load_save_tool(path: str = "") -> str:
     that newest save by themselves, so call this only to pick another one.
     """
     global _follow_newest
+    note = ""
     with _lock:
         if path.strip():
             save = _open(default_save_dir() / path.strip())  # an absolute path replaces the folder
             _follow_newest = False
         else:
-            save = _open(_newest())
+            save, note = _open_newest(reread=True)  # the name index may be new
             _follow_newest = True
-    return f"Loaded: {save.name} ({save.slot_name}), {len(save.sims)} Sims, from {save.path}"
+    return f"{note}Loaded: {save.name} ({save.slot_name}), {len(save.sims)} Sims, from {save.path}"
 
 
 @server.tool()

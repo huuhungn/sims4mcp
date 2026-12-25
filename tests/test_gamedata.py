@@ -179,6 +179,49 @@ def test_tokens_in_a_sims_own_names(tmp_path: Path) -> None:
     assert jane.turn_ons == ["Romance (not WooHoo)"]
 
 
+@pytest.mark.parametrize(
+    ("number", "traits", "status"),
+    [
+        (65, [0x2386, 0x3101], "Deceased (Death by Old Age)"),
+        (65, [0x2386], "Deceased (65)"),
+        (0, [0x3101], "Ghost (Death by Old Age)"),
+        (0, [0x3102], None),  # a ghost power is not a cause of death
+        (0, [0x3103], None),  # nor is an event that turns a living Sim into a specter
+        (0, [0x3104], None),  # nor is a curse
+        (65, [0x3103, 0x3104, 0x3105, 0x3101], "Deceased (Death by Old Age)"),
+        (0, [0x3105], "Ghost (unknown cause)"),
+        (0, [0x3106], "Ghost (unknown cause)"),
+        (70, [0x3105], "Deceased (70)"),
+    ],
+)
+def test_cause_of_death(tmp_path: Path, number: int, traits: list[int], status: str | None) -> None:
+    names = make_names()
+    for tid, tuning, text, trait_type in (
+        (0x3101, "trait_ghost_OldAge", "Death by Old Age", 5),
+        (0x3102, "trait_GhostPowers_Manifested", "Powers", 5),
+        (0x3103, "trait_Ghost_R3Event", "Temporary Specter", 5),
+        (0x3104, "trait_Ghost_Curses_NightStalker_Stalker", "Night Wraith", 4),
+        (0x3105, "trait_Ghost_UrbanMyth", "", 5),
+        (0x3106, "trait_IsGhost", "Ghost", 5),
+    ):
+        names.tuning[str(tid)] = {
+            "kind": "trait",
+            "tuning": tuning,
+            "key": 1,
+            "trait_type": trait_type,
+            "en": text,
+        }
+    save = FileSerialization_pb2.SaveGameData()
+    save.ParseFromString(make_save_game_data())
+    attributes = next(s for s in save.sims if s.first_name == "Jane").attributes
+    attributes.death_tracker.death_type = number
+    attributes.trait_tracker.trait_ids[:] = traits
+    p = tmp_path / "ghost.save"
+    p.write_bytes(make_dbpf_v2([(0xD, save.SerializeToString())]))
+    lines = sim_lines(next(s for s in load_save(p, names).sims if s.first_name == "Jane"))
+    assert [x for x in lines if "Status:" in x] == ([f"  Status:   {status}"] if status else [])
+
+
 def test_tokens_for_a_teen_boy(tmp_path: Path) -> None:
     names = make_names()
     names.tuning[str(0x3003)]["en"] = "{M0.His}{F0.Her} {T0.Mess Around}{DAE0.WooHoo}"

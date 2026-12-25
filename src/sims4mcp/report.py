@@ -39,6 +39,8 @@ def sim_lines(sim: Sim, household: str | None = None) -> list[str]:
         lines.append(f"  Money:    \u00a7{sim.money:,.0f}")
     if sim.is_death:
         lines.append(f"  Status:   Deceased ({sim.death_type or 'unknown cause'})")
+    elif sim.death_type:
+        lines.append(f"  Status:   Ghost ({sim.death_type})")
     if household:
         lines.append(f"  Household: {household}")
     if sim.relationships:

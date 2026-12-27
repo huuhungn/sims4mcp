@@ -40,8 +40,8 @@ def _open(path: Path) -> SaveFile:
         raise ToolError(f"No such save file: {path}. {there}") from None
     except OSError as exc:
         raise ToolError(
-            f"Cannot read {path}: {exc.strerror or exc}. If the game has this save open, "
-            "copy the file and load the copy."
+            f"Cannot read {path}: {exc.strerror or exc}. Check that this account "
+            "may read it, or copy the file and load the copy."
         ) from exc
     except ValueError as exc:
         raise ToolError(f"{path} is not a readable Sims 4 save: {exc}") from exc

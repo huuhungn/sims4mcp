@@ -87,7 +87,10 @@ them with `scripts/gen_protos.py`.
   tracks, -100..100) plus visible relationship bits.
 - **Moodlets** are the buffs re-applied from saved commodities; buffs that come back from traits
   or the environment after loading are not in the save.
-- **Locked saves** — the save the game has open cannot be read over a network share; copy it first.
+- **Current save over a network share** — the game can create a save in `%TEMP%` and move it into
+  `saves`, so the file keeps the permissions of `%TEMP%` and a share account may be refused. On the
+  game PC, `icacls "<saves folder>\Slot_*.save" /reset` gives it back the permissions of the folder;
+  each new save needs it again. Until then the tools answer from the newest backup they can read.
 - **Read-only** — no write support. You can inspect but not modify saves.
 - **Format shifts** — a game patch can add protobuf fields; unknown fields are skipped.
 
